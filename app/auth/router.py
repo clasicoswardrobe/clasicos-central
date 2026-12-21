@@ -4,8 +4,12 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, insert, select, update
 
-from app.auth.deps import CurrentUser, current_user
+import base64
+import os
+
+from app.auth.deps import SESSION_COOKIE, CurrentUser, current_user
 from app.config import get_settings
+from app.core.crypto import decrypt_bytes, encrypt_bytes
 from app.core.audit import audit
 from app.core.errors import AppError, validation
 from app.core.security import MIN_PASSWORD_LEN, hash_password, new_token, token_hash, verify_password
@@ -76,22 +80,44 @@ def login(body: LoginIn):
             user = conn.execute(select(*USER_PUBLIC).where(users.c.id == u.id)).first()
     if failure:  # raised after commit so the failure is recorded
         raise failure
-    return respond({"token": token, "expires_at": sess.expires_at, "user": user._mapping}, None)
+    resp = respond({"token": token, "expires_at": sess.expires_at, "user": user._mapping}, None)
+    # The web app uses this httpOnly cookie; the token in the body is for Postman and scripts.
+    resp.set_cookie(SESSION_COOKIE, token, max_age=s.session_max_hours * 3600, httponly=True,
+                    secure=s.cookie_secure, samesite="strict", path="/api/")
+    return resp
+
+
+def _rotate_draft_key(conn, user_id) -> None:
+    """A new key makes drafts saved on any device under the old key unreadable."""
+    conn.execute(update(users).where(users.c.id == user_id).values(draft_key_encrypted=encrypt_bytes(os.urandom(32))))
+
+
+def _draft_key(conn, user_id) -> str:
+    blob = conn.execute(select(users.c.draft_key_encrypted).where(users.c.id == user_id)).scalar()
+    if blob is None:
+        _rotate_draft_key(conn, user_id)
+        blob = conn.execute(select(users.c.draft_key_encrypted).where(users.c.id == user_id)).scalar()
+    return base64.b64encode(decrypt_bytes(blob)).decode()
 
 
 @router.post("/auth/logout")
 def logout(user: CurrentUser = Depends(current_user)):
     with tx() as conn:
         conn.execute(update(sessions).where(sessions.c.id == user.session_id).values(revoked_at=func.now()))
+        _rotate_draft_key(conn, user.id)
         audit(conn, user.id, "auth.logout", "user", user.id)
-    return respond({"ok": True}, user)
+    resp = respond({"ok": True}, user)
+    resp.delete_cookie(SESSION_COOKIE, path="/api/")
+    return resp
 
 
 @router.get("/me")
 def me(user: CurrentUser = Depends(current_user)):
     with tx() as conn:
         u = conn.execute(select(*USER_PUBLIC).where(users.c.id == user.id)).first()
-    return respond({**u._mapping, "daily_summary_url": "/api/v1/me/daily-summary"}, user)
+        key = _draft_key(conn, user.id)
+    # draft_key: AES key for this user's on-device drafts; the client keeps it in memory only.
+    return respond({**u._mapping, "daily_summary_url": "/api/v1/me/daily-summary", "draft_key": key}, user)
 
 
 @router.post("/me/password")
@@ -108,5 +134,6 @@ def change_own_password(body: PasswordChangeIn, user: CurrentUser = Depends(curr
         # Sign out other sessions; keep this one.
         conn.execute(update(sessions).where(sessions.c.user_id == user.id, sessions.c.id != user.session_id,
                                             sessions.c.revoked_at.is_(None)).values(revoked_at=func.now()))
+        _rotate_draft_key(conn, user.id)
         audit(conn, user.id, "auth.password_changed", "user", user.id)
     return respond({"ok": True}, user)

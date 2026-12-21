@@ -84,7 +84,8 @@ def list_categories(type: Literal["expense", "income"] | None = None, user: Curr
     if type:
         q = q.where(expense_categories.c.type == type)
     with tx() as conn:
-        return respond({"items": rows(conn.execute(q)), "next_cursor": None}, user)
+        items = rows(conn.execute(q))
+    return respond({"items": items, "next_cursor": None, "total_estimate": len(items), "total_is_capped": False}, user)
 
 
 @router.post("/expense-categories", status_code=201)
@@ -161,7 +162,7 @@ def list_expenses(from_: date | None = Query(None, alias="from"), to: date | Non
     with tx() as conn:
         items, nxt = paginate(conn, q, page, {"expense_date": expenses.c.expense_date, "created_at": expenses.c.created_at},
                               "-expense_date", expenses.c.id)
-    return respond({"items": rows(items), "next_cursor": nxt}, user)
+    return respond({"items": rows(items), "next_cursor": nxt, **page.totals()}, user)
 
 
 def _expense(conn, eid, lock=False):

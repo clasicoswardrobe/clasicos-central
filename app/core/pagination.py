@@ -4,7 +4,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from fastapi import Query
-from sqlalchemy import Column, Connection, Date, DateTime, Integer, BigInteger, Select, tuple_
+from sqlalchemy import Column, Connection, Date, DateTime, Integer, BigInteger, Select, func, select, tuple_
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
 from app.core.errors import validation
@@ -17,6 +17,22 @@ class Page:
         self.limit = limit
         self.cursor = cursor
         self.sort = sort
+        self.total: int | None = None
+
+    def totals(self) -> dict:
+        """``total_estimate`` for the list response (Phase 2, 4.8), so the UI can say "about 1,240"."""
+        if self.total is None:
+            return {}
+        return {"total_estimate": min(self.total, ESTIMATE_CAP), "total_is_capped": self.total > ESTIMATE_CAP}
+
+
+ESTIMATE_CAP = 10000
+
+
+def estimate(conn: Connection, query: Select) -> int:
+    """Exact count of the filtered query, stopping at one past the cap so a large table stays cheap."""
+    sub = query.order_by(None).limit(ESTIMATE_CAP + 1).subquery()
+    return conn.execute(select(func.count()).select_from(sub)).scalar_one()
 
 
 def _decode(cursor: str):
@@ -48,6 +64,8 @@ def _coerce(col: Column, v):
 def paginate(conn: Connection, query: Select, page: Page, allowed: dict[str, Column], default: str,
              id_col: Column) -> tuple[list, str | None]:
     """Keyset pagination. ``allowed`` maps sort names to columns that are in the select."""
+    if page.cursor is None:  # count once, on the first page
+        page.total = estimate(conn, query)
     sort = page.sort or default
     desc = sort.startswith("-")
     name = sort.lstrip("-")

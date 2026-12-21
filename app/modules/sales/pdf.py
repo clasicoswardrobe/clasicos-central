@@ -5,7 +5,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.config import get_settings
 from app.core.validators import GST_STATE_CODES
@@ -21,12 +21,35 @@ def state_label(code: str | None) -> str:
     return f"{GST_STATE_CODES.get(code, '')} ({code})" if code else "-"
 
 
+def _doc(buf: BytesIO, title: str) -> SimpleDocTemplate:
+    return SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
+                             topMargin=12 * mm, bottomMargin=12 * mm, title=title)
+
+
 def render(title: str, number: str, meta: list[tuple[str, str]], lines: list[dict], intra: bool,
            totals: dict, gstin: str | None, watermark: str | None = None) -> bytes:
-    s = get_settings()
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
-                            topMargin=12 * mm, bottomMargin=12 * mm, title=f"{title} {number}")
+    _doc(buf, f"{title} {number}").build(story(title, number, meta, lines, intra, totals, gstin, watermark))
+    return buf.getvalue()
+
+
+def render_many(doc_title: str, docs: list[dict]) -> bytes:
+    """Several documents in one PDF, each starting on a new page (for printing a batch).
+    Each item of docs holds the keyword arguments of story()."""
+    buf = BytesIO()
+    flow: list = []
+    for i, d in enumerate(docs):
+        if i:
+            flow.append(PageBreak())
+        flow += story(**d)
+    _doc(buf, doc_title).build(flow)
+    return buf.getvalue()
+
+
+def story(title: str, number: str, meta: list[tuple[str, str]], lines: list[dict], intra: bool,
+          totals: dict, gstin: str | None, watermark: str | None = None) -> list:
+    """The flowables of one document: header, details, the line table and totals."""
+    s = get_settings()
     st = getSampleStyleSheet()
     story = [
         Paragraph(f"<b>{s.business_name}</b>", st["Title"]),
@@ -62,5 +85,4 @@ def render(title: str, number: str, meta: list[tuple[str, str]], lines: list[dic
     ]))
     story += [tbl, Spacer(1, 4 * mm),
               Paragraph("Prices include GST. This is a computer-generated document.", st["Italic"])]
-    doc.build(story)
-    return buf.getvalue()
+    return story

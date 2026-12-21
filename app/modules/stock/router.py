@@ -4,21 +4,23 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import BigInteger, cast, func, select, update
+from sqlalchemy import BigInteger, cast, func, or_, select, update
 
 from app.auth.deps import CurrentUser, current_user, owner_only
 from app.core import idempotency, validators as v
 from app.core.audit import audit
-from app.core.errors import conflict, validation
-from app.core.fy import IST
-from app.core.pagination import Page, paginate
+from app.core.errors import conflict, not_found, validation
+from app.core.fy import IST, today_ist
+from app.core.pagination import Page, estimate, paginate
 from app.core.serialize import respond, rows
 from app.db import tx
 from app.modules.catalogue import get_variant
+from app.modules import storage
 from app.modules.locations import damaged_location, get_location
 from app.modules.stock import ledger
-from app.tables import batches, locations, products, stock_balances, stock_movements, variants
+from app.tables import attachments, batches, categories, counts, locations, products, stock_balances, stock_movements, variants
 
 router = APIRouter(tags=["stock"])
 
@@ -30,35 +32,134 @@ def _value_col():
                            .scalar_subquery()), BigInteger).label("stock_value_paise")
 
 
-@router.get("/stock")
-def list_stock(location_id: UUID | None = None, variant_id: UUID | None = None, below_minimum: bool = False,
-               out_of_stock: bool = False, page: Page = Depends(), user: CurrentUser = Depends(current_user)):
+Level = Literal["in", "low", "out"]
+
+
+def _low():
+    return (variants.c.minimum_level.is_not(None), stock_balances.c.qty_on_hand > 0,
+            stock_balances.c.qty_on_hand < variants.c.minimum_level)
+
+
+def _stock_query(location_id=None, variant_id=None, category_id=None, search=None, level=None,
+                 below_minimum=False, out_of_stock=False, variant_ids=None):
     q = (select(stock_balances.c.variant_id, stock_balances.c.location_id, stock_balances.c.qty_on_hand,
-                stock_balances.c.updated_at, variants.c.sku, variants.c.minimum_level,
-                products.c.name.label("product_name"), locations.c.code.label("location_code"),
-                locations.c.type.label("location_type"), _value_col())
+                stock_balances.c.updated_at, variants.c.sku, variants.c.minimum_level, variants.c.product_id,
+                products.c.name.label("product_name"), categories.c.id.label("category_id"),
+                categories.c.name.label("category_name"),
+                products.c.images[0]["attachment_id"].astext.label("image_attachment_id"),
+                locations.c.code.label("location_code"), locations.c.type.label("location_type"), _value_col())
          .join(variants, variants.c.id == stock_balances.c.variant_id)
          .join(products, products.c.id == variants.c.product_id)
+         .join(categories, categories.c.id == products.c.category_id)
          .join(locations, locations.c.id == stock_balances.c.location_id))
     if location_id:
         q = q.where(stock_balances.c.location_id == location_id)
     if variant_id:
         q = q.where(stock_balances.c.variant_id == variant_id)
+    if variant_ids:
+        q = q.where(stock_balances.c.variant_id.in_(variant_ids))
+    if category_id:
+        q = q.where(products.c.category_id == category_id)
+    if search:
+        q = q.where(or_(variants.c.sku.ilike(f"%{search}%"), products.c.name.ilike(f"%{search}%"),
+                        categories.c.name.ilike(f"%{search}%")))
     if below_minimum:
         q = q.where(variants.c.minimum_level.is_not(None), stock_balances.c.qty_on_hand < variants.c.minimum_level)
-    if out_of_stock:
+    if out_of_stock or level == "out":
         q = q.where(stock_balances.c.qty_on_hand <= 0, locations.c.type.in_(["godown", "store"]))
+    if level == "low":
+        q = q.where(*_low())
+    if level == "in":
+        q = q.where(stock_balances.c.qty_on_hand > 0, or_(variants.c.minimum_level.is_(None),
+                                                           stock_balances.c.qty_on_hand >= variants.c.minimum_level))
+    return q
+
+
+@router.get("/stock")
+def list_stock(location_id: UUID | None = None, variant_id: UUID | None = None, category_id: UUID | None = None,
+               level: Level | None = Query(None, description="in: above minimum; low: below minimum but not out; out: none left"),
+               below_minimum: bool = False, out_of_stock: bool = False,
+               search: str | None = Query(None, alias="q", description="SKU, product or category name"),
+               page: Page = Depends(), user: CurrentUser = Depends(current_user)):
+    q = _stock_query(location_id, variant_id, category_id, search, level, below_minimum, out_of_stock)
     # Keyset on (sku, variant) is unique per location only, so sort by updated_at/sku with variant id tiebreak.
     with tx() as conn:
         items, nxt = paginate(conn, q, page, {"sku": variants.c.sku, "qty_on_hand": stock_balances.c.qty_on_hand},
                               "sku", stock_balances.c.variant_id) if location_id else _all(conn, q, page)
-    return respond({"items": rows(items), "next_cursor": nxt}, user)
+    return respond({"items": rows(items), "next_cursor": nxt, **page.totals()}, user)
+
+
+@router.get("/stock/summary")
+def stock_summary(location_id: UUID | None = None, category_id: UUID | None = None,
+                  user: CurrentUser = Depends(current_user)):
+    """Counts for the stock header: SKUs, units, value (owner only), in/low/out, today's movements and the
+    latest count. The damaged location is left out unless asked for."""
+    base = _stock_query(location_id, None, category_id).subquery()
+    out_cond = base.c.qty_on_hand <= 0
+    low_cond = (base.c.minimum_level.is_not(None)) & (base.c.qty_on_hand > 0) & (base.c.qty_on_hand < base.c.minimum_level)
+    start = datetime.combine(today_ist(), time.min, IST)
+    with tx() as conn:
+        r = conn.execute(select(
+            func.count().label("skus"), func.coalesce(func.sum(base.c.qty_on_hand), 0).label("units"),
+            func.coalesce(func.sum(base.c.stock_value_paise), 0).label("value"),
+            func.count().filter(out_cond).label("out"), func.count().filter(low_cond).label("low"),
+        ).where(or_(base.c.location_type != "damaged", location_id is not None))).one()
+        mq = select(func.count()).select_from(stock_movements).where(stock_movements.c.created_at >= start)
+        if location_id:
+            mq = mq.where(stock_movements.c.location_id == location_id)
+        moves = conn.execute(mq).scalar_one()
+        cq = (select(counts.c.id, counts.c.period, counts.c.status, counts.c.submitted_at, counts.c.created_at,
+                     locations.c.code.label("location_code"))
+              .join(locations, locations.c.id == counts.c.location_id).order_by(counts.c.created_at.desc()).limit(1))
+        if location_id:
+            cq = cq.where(counts.c.location_id == location_id)
+        last = conn.execute(cq).first()
+    return respond({"skus": r.skus, "units": r.units, "stock_value_paise": int(r.value), "out": r.out, "low": r.low,
+                    "in": r.skus - r.out - r.low, "movements_today": moves,
+                    "last_count": dict(last._mapping) if last else None}, user)
+
+
+EXPORT_HEADER = ["SKU", "Product", "Category", "Location", "Minimum", "On hand", "Level", "Stock value (Rs)"]
+
+
+@router.get("/exports/stock")
+def export_stock(location_id: UUID | None = None, category_id: UUID | None = None, level: Level | None = None,
+                 search: str | None = Query(None, alias="q"),
+                 variant_ids: list[UUID] | None = Query(None, description="Only these variants (selected rows)"),
+                 user: CurrentUser = Depends(owner_only)):
+    """CSV of the stock matching the list filters, or of the selected variants. Owner only (it has value)."""
+    from app.modules.reports import _csv
+    q = _stock_query(location_id, None, category_id, search, level, variant_ids=variant_ids)
+    with tx() as conn:
+        found = conn.execute(q.order_by(variants.c.sku, locations.c.code)).fetchall()
+        audit(conn, user.id, "stock.exported", "stock", None, {"count": len(found), "selected": bool(variant_ids)})
+    def lvl(r):
+        if r.qty_on_hand <= 0:
+            return "Out"
+        return "Low" if r.minimum_level is not None and r.qty_on_hand < r.minimum_level else "In stock"
+    data = [[r.sku, r.product_name, r.category_name, r.location_code, "" if r.minimum_level is None else str(r.minimum_level),
+             str(r.qty_on_hand), lvl(r), f"{Decimal(r.stock_value_paise) / 100:.2f}"] for r in found]
+    return _csv(EXPORT_HEADER, data, f"stock-{today_ist().isoformat()}.csv")
+
+
+@router.get("/images/{attachment_id}")
+def product_image(attachment_id: UUID, user: CurrentUser = Depends(current_user)):
+    """Product photos, for every signed-in user (bills and certificates stay owner-only)."""
+    with tx() as conn:
+        purpose = conn.execute(select(attachments.c.purpose).where(attachments.c.id == attachment_id)).scalar()
+        if purpose != "product_image":
+            raise not_found("Image")
+        meta, data = storage.load(conn, attachment_id)
+    kind = "image/png" if data[:4] == b"\x89PNG" else "image/webp" if data[8:12] == b"WEBP" else "image/jpeg"
+    return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
 
 
 def _all(conn, q, page: Page):
     # Without a location filter the (sku, variant) key repeats across locations: offset cursor.
     import base64, json
     offset = 0
+    if page.cursor is None:
+        page.total = estimate(conn, q)
     if page.cursor:
         try:
             offset = int(json.loads(base64.urlsafe_b64decode(page.cursor).decode())["o"])
@@ -91,7 +192,7 @@ def list_movements(variant_id: UUID | None = None, location_id: UUID | None = No
     with tx() as conn:
         items, nxt = paginate(conn, q, page, {"created_at": stock_movements.c.created_at}, "-created_at",
                               stock_movements.c.id)
-    return respond({"items": rows(items), "next_cursor": nxt}, user)
+    return respond({"items": rows(items), "next_cursor": nxt, **page.totals()}, user)
 
 
 class DamagedIn(BaseModel):

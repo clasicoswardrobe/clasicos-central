@@ -19,12 +19,15 @@ def test_count_flow(owner, staff):
     # Submit refused while a gap has no reason
     r = staff.post(f"/counts/{cid}/submit", {"lines": [{"variant_id": a["id"], "reason": "lost"}]}, idem=True)
     assert r.status_code == 422
-    assert [d["variant_id"] for d in r.json()["error"]["details"]] == [c["id"]]
+    details = r.json()["error"]["details"]
+    assert [d["variant_id"] for d in details] == [c["id"]]
+    assert "gap_qty" not in details[0] and "1" not in details[0]["message"]  # staff count blind
     r = staff.post(f"/counts/{cid}/submit", {"lines": [{"variant_id": a["id"], "reason": "lost"},
                                                       {"variant_id": c["id"], "reason": "found"}]}, idem=True)
     assert r.status_code == 200, r.text
-    adj = {x["variant_id"]: x["gap_qty"] for x in r.json()["adjustments"]}
-    assert adj == {a["id"]: "-2.000", c["id"]: "1.000"}
+    assert {x["variant_id"] for x in r.json()["adjustments"]} == {a["id"], c["id"]}
+    lines = {ln["variant_id"]: ln for ln in owner.get(f"/counts/{cid}").json()["lines"]}
+    assert (lines[a["id"]]["gap_qty"], lines[c["id"]]["gap_qty"]) == ("-2.000", "1.000")
     assert (balance(owner, a["id"]), balance(owner, b["id"]), balance(owner, c["id"])) == ("8.000", "5.000", "4.000")
     # No edit and no second submit after submit
     assert staff.put(f"/counts/{cid}/lines", [{"variant_id": a["id"], "counted_qty": "1"}]).status_code == 409

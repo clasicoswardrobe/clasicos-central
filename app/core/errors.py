@@ -51,6 +51,19 @@ def envelope(code: str, message: str, details: Any = None) -> dict:
     return body
 
 
+def field_path(loc) -> str | None:
+    """('body', 'lines', 0, 'qty') -> 'lines[0].qty', the same form hand-written errors use."""
+    out = ""
+    for p in loc:
+        if p in ("body", "query", "path", "header"):
+            continue
+        if isinstance(p, int):
+            out += f"[{p}]"
+        else:
+            out += f".{p}" if out else str(p)
+    return out or None
+
+
 def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_req: Request, exc: AppError):
@@ -60,8 +73,7 @@ def install_handlers(app: FastAPI) -> None:
     async def _validation(_req: Request, exc: RequestValidationError):
         details = []
         for e in exc.errors():
-            loc = [str(p) for p in e.get("loc", []) if p not in ("body", "query", "path")]
-            details.append({"field": ".".join(loc) or None, "message": e.get("msg")})
+            details.append({"field": field_path(e.get("loc", [])), "message": e.get("msg")})
         return JSONResponse(
             envelope("validation_failed", "Some fields are missing or wrong.", details), status_code=422
         )

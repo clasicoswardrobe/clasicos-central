@@ -86,6 +86,7 @@ users = Table(
     Column("last_login_at", TS),
     Column("failed_login_count", Integer, nullable=False, server_default=text("0")),
     Column("locked_until", TS),
+    Column("draft_key_encrypted", LargeBinary),
     enum_check("role", ROLES),
     CheckConstraint("username = lower(username) AND length(username) BETWEEN 3 AND 40", name="username_format"),
     Index("uq_users_single_owner", "role", unique=True, postgresql_where=text("role = 'owner'")),
@@ -196,6 +197,9 @@ suppliers = Table(
     Column("state_code", String(2)),
     Column("phone_encrypted", LargeBinary),
     Column("active", Boolean, nullable=False, server_default=text("true")),
+    Column("contact_name", Text),
+    Column("email_encrypted", LargeBinary),
+    Column("city", Text),
 )
 
 purchases = Table(
@@ -214,8 +218,27 @@ purchases = Table(
     Column("status", Text, nullable=False, server_default=text("'active'")),
     Column("reversed_at", TS),
     Column("reverse_reason", Text),
+    # Supplier payment (migration 0004). Older bills are taken as paid with no mode.
+    Column("payment_status", Text, nullable=False, server_default=text("'paid'"), index=True),
+    Column("payment_mode", Text),
+    Column("paid_on", Date),
+    Column("due_date", Date),
+    Column("bill_attachment_id", UUID(as_uuid=True), ForeignKey("attachments.id")),
     enum_check("status", ["active", "reversed"]),
     UniqueConstraint("supplier_id", "bill_number", name="uq_purchases_supplier_bill"),
+)
+
+# Unfinished purchases kept on the server (migration 0004); recording one deletes it.
+purchase_drafts = Table(
+    "purchase_drafts", metadata,
+    *base_cols(),
+    Column("supplier_id", UUID(as_uuid=True), ForeignKey("suppliers.id")),
+    Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id")),
+    Column("bill_number", Text),
+    Column("bill_date", Date),
+    Column("total_paise", BigInteger, nullable=False, server_default=text("0")),
+    Column("lines_count", Integer, nullable=False, server_default=text("0")),
+    Column("data", JSONB, nullable=False),
 )
 
 purchase_lines = Table(
@@ -554,6 +577,7 @@ alerts = Table(
         "uq_alerts_live", "alert_type", "alert_key", unique=True,
         postgresql_where=text("status IN ('open','seen')"),
     ),
+    Index("ix_alerts_updated_at", "updated_at"),
 )
 
 audit_events = Table(

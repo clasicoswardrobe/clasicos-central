@@ -1,0 +1,192 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--colour-overlay);
+  z-index: 50;
+  animation: fade var(--motion-base) ease-out;
+}
+.dialog {
+  position: fixed;
+  z-index: 51;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  background: var(--colour-surface-raised);
+  border-radius: var(--radius-3);
+  box-shadow: var(--elevation-3);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  animation: pop var(--motion-base) ease-out;
+}
+.dialog:focus {
+  outline: none;
+}
+/* On phones, dialogs become bottom sheets. */
+@media (max-width: 599px) {
+  .dialog {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    transform: none;
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: var(--radius-3) var(--radius-3) 0 0;
+    padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom));
+    animation: slide var(--motion-base) ease-out;
+  }
+}
+.title {
+  font-size: var(--type-18);
+  font-weight: var(--weight-bold);
+  margin: 0;
+}
+.description {
+  color: var(--colour-text-secondary);
+  margin: 0;
+}
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 599px) {
+  .actions {
+    flex-direction: column-reverse;
+  }
+  .actions > * {
+    width: 100%;
+  }
+}
+.close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%);
+  }
+}
+@keyframes slide {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.viewport {
+  position: fixed;
+  z-index: 60;
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(480px, calc(100vw - 32px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  outline: none;
+}
+@media (max-width: 899px) {
+  .viewport {
+    bottom: calc(var(--nav-bottom-height) + var(--space-3) + env(safe-area-inset-bottom));
+  }
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-2);
+  background: var(--colour-text-primary);
+  color: #fff;
+  box-shadow: var(--elevation-3);
+  animation: slide var(--motion-base) ease-out;
+}
+.toast[data-tone="danger"] {
+  background: var(--colour-danger);
+}
+.toastBody {
+  flex: 1;
+}
+.toastAction {
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 60%);
+  border-radius: var(--radius-1);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  cursor: pointer;
+}
+.menuTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--colour-text-secondary);
+  cursor: pointer;
+}
+.menuTrigger:hover,
+.menuTrigger[data-state="open"] {
+  background: var(--colour-surface-sunken);
+  color: var(--colour-text-primary);
+}
+.menu {
+  z-index: 50;
+  min-width: 200px;
+  padding: var(--space-1);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius-3);
+  background: var(--colour-surface-raised);
+  box-shadow: var(--elevation-3);
+}
+.menuList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--colour-text-primary);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.menuItem:hover,
+.menuItem:focus-visible {
+  background: var(--colour-surface-sunken);
+  outline: none;
+}
+.menuItem:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--colour-focus);
+}
+.menuItem[data-tone="danger"] {
+  color: var(--colour-danger);
+}

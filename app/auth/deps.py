@@ -13,6 +13,9 @@ from app.tables import sessions, users
 
 # Paths a user with a temporary password may still call.
 _PASSWORD_CHANGE_PATHS = {"/api/v1/me", "/api/v1/me/password", "/api/v1/auth/logout"}
+SESSION_COOKIE = "cc_session"
+CSRF_HEADER = "x-csrf"
+_UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @dataclass(frozen=True)
@@ -34,10 +37,15 @@ def _unauth() -> AppError:
 
 
 def current_user(request: Request) -> CurrentUser:
+    # A Bearer header (Postman, scripts) wins; otherwise the web app's httpOnly cookie.
     auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        raise _unauth()
-    token = auth[7:].strip()
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    else:
+        token = request.cookies.get(SESSION_COOKIE, "")
+        # CSRF: a cookie-authenticated write must carry a header a cross-site form cannot set.
+        if token and request.method in _UNSAFE and request.headers.get(CSRF_HEADER) != "1":
+            raise forbidden("Missing X-CSRF header.")
     if not token:
         raise _unauth()
     s = get_settings()

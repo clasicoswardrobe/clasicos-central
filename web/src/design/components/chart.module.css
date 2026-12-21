@@ -1,0 +1,107 @@
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.plot {
+  position: relative;
+  width: 100%;
+}
+.svg {
+  display: block;
+  touch-action: pan-y;
+  border-radius: var(--radius-2);
+}
+.svg:focus-visible {
+  outline: 3px solid var(--colour-focus);
+  outline-offset: 2px;
+}
+.grid {
+  stroke: var(--colour-chart-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.yTick,
+.xTick {
+  fill: var(--colour-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.area {
+  fill: var(--colour-chart-fill);
+}
+.line {
+  fill: none;
+  stroke: var(--colour-chart-line);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.crosshair {
+  stroke: var(--colour-border-strong);
+  stroke-width: 1;
+}
+.marker {
+  fill: var(--colour-chart-line);
+  stroke: var(--colour-surface-raised);
+  stroke-width: 2;
+}
+.tooltip {
+  position: absolute;
+  top: 0;
+  transform: translate(-50%, -4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-2);
+  background: var(--colour-text-primary);
+  color: #fff;
+  font-size: var(--type-14);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: var(--elevation-2);
+}
+.tipLabel {
+  font-size: var(--type-12);
+  color: #cbd5e1;
+}
+.details summary {
+  cursor: pointer;
+  color: var(--colour-brand);
+  font-size: var(--type-14);
+  width: max-content;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.table {
+  border-collapse: collapse;
+  font-size: var(--type-14);
+  font-variant-numeric: tabular-nums;
+  margin-top: var(--space-2);
+}
+.table th,
+.table td {
+  padding: var(--space-1) var(--space-4) var(--space-1) 0;
+  border-bottom: 1px solid var(--colour-border);
+  text-align: left;
+  font-weight: var(--weight-regular);
+}
+.table td {
+  text-align: right;
+}
+/* The resting marker (e.g. the busiest hour): a light label, so it reads as a note, not a hover. */
+.callout {
+  background: var(--colour-surface-raised);
+  color: var(--colour-text-primary);
+  border: 1px solid var(--colour-border);
+  box-shadow: var(--elevation-1);
+  white-space: nowrap;
+}
+.callout strong {
+  font-weight: var(--weight-medium);
+}

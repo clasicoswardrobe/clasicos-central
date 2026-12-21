@@ -7,3 +7,9 @@ var/
 postman/reports/
 postman/.postman/
 postman/postman/
+web/node_modules/
+web/dist/
+web/dev-dist/
+web/playwright-report/
+web/test-results/
+web/.lighthouseci/

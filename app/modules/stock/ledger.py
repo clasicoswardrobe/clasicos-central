@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Iterable
 from uuid import UUID
 
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, func, insert, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.errors import AppError
@@ -43,20 +43,35 @@ def lock_balances(conn: Connection, pairs: Iterable[tuple]) -> dict[tuple, Decim
     return out
 
 
+def available(conn: Connection, pairs: Iterable[tuple]) -> dict[tuple, Decimal]:
+    """Balances without locking or creating rows: for previews that write nothing."""
+    keys = {(UUID(str(v)), UUID(str(l))) for v, l in pairs}
+    out = {k: Decimal(0) for k in keys}
+    if keys:
+        for r in conn.execute(select(stock_balances.c.variant_id, stock_balances.c.location_id,
+                                     stock_balances.c.qty_on_hand)
+                              .where(tuple_(stock_balances.c.variant_id, stock_balances.c.location_id).in_(keys))):
+            out[(r.variant_id, r.location_id)] = r.qty_on_hand
+    return out
+
+
+def shortages(conn: Connection, needs: dict[tuple, Decimal], have: dict[tuple, Decimal]) -> list[dict]:
+    """The insufficient_stock details: one entry per short item."""
+    short = [(vid, lid, qty, have[(UUID(str(vid)), UUID(str(lid)))]) for (vid, lid), qty in needs.items()
+             if qty > have[(UUID(str(vid)), UUID(str(lid)))]]
+    if not short:
+        return []
+    skus = dict(conn.execute(select(variants.c.id, variants.c.sku).where(
+        variants.c.id.in_([s[0] for s in short]))).all())
+    return [{"variant_id": str(vid), "location_id": str(lid), "sku": skus.get(UUID(str(vid))),
+             "requested": str(q), "available": str(a)} for vid, lid, q, a in short]
+
+
 def require_available(conn: Connection, needs: dict[tuple, Decimal]) -> None:
     """Lock balances and refuse with insufficient_stock listing every short item."""
-    have = lock_balances(conn, needs.keys())
-    short = []
-    for (vid, lid), qty in needs.items():
-        avail = have[(UUID(str(vid)), UUID(str(lid)))]
-        if qty > avail:
-            short.append((vid, lid, qty, avail))
-    if short:
-        skus = dict(conn.execute(select(variants.c.id, variants.c.sku).where(
-            variants.c.id.in_([s[0] for s in short]))).all())
-        details = [{"variant_id": str(vid), "location_id": str(lid), "sku": skus.get(vid),
-                    "requested": str(q), "available": str(a)} for vid, lid, q, a in short]
-        n = len(short)
+    details = shortages(conn, needs, lock_balances(conn, needs.keys()))
+    if details:
+        n = len(details)
         raise AppError("insufficient_stock", f"Not enough stock for {n} item{'s' if n != 1 else ''}.", details)
 
 
@@ -88,6 +103,21 @@ def receive(conn: Connection, user_id, variant_id, location_id, qty: Decimal, un
     bid = conn.execute(insert(batches).values(**values).returning(batches.c.id)).scalar_one()
     mid = _move(conn, user_id, variant_id, location_id, qty, mtype, bid, unit_cost_paise, ref_type, ref_id, reason)
     return bid, mid
+
+
+def fifo_cost(conn: Connection, variant_id, location_id, qty: Decimal) -> int | None:
+    """What consume_fifo would cost now, without locking or consuming. None if stock is short."""
+    from app.core.money import extend
+    left, cost = Decimal(qty), 0
+    for b in conn.execute(select(batches.c.qty_remaining, batches.c.unit_cost_paise)
+                          .where(batches.c.variant_id == variant_id, batches.c.location_id == location_id,
+                                 batches.c.qty_remaining > 0).order_by(batches.c.received_at, batches.c.id)):
+        if left <= 0:
+            break
+        take = min(left, b.qty_remaining)
+        cost += extend(b.unit_cost_paise, take)
+        left -= take
+    return None if left > 0 else cost
 
 
 def consume_fifo(conn: Connection, user_id, variant_id, location_id, qty: Decimal, mtype: str,

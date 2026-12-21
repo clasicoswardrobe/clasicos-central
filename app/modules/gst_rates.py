@@ -44,6 +44,7 @@ class Resolved:
     rule_id: UUID | None
     test_value_paise: int | None
     source: str  # 'hsn_rule', 'category_rule', 'product', 'none'
+    slab: str | None = None  # 'below' or 'above' when a threshold rule applied
 
 
 def rules_in_effect(conn: Connection, category_id, hsn: str | None, on: date) -> list:
@@ -81,7 +82,8 @@ def resolve(conn: Connection, category_id, hsn: str | None, product_rate: Decima
     rule = pick_rule(rules_in_effect(conn, category_id, hsn, on))
     if rule is not None:
         rate, test = apply_rule(rule, unit_before_discount, unit_after_discount)
-        return Resolved(rate, rule.id, test, "hsn_rule" if rule.hsn_prefix else "category_rule")
+        slab = None if test is None else ("below" if test <= rule.threshold_paise else "above")
+        return Resolved(rate, rule.id, test, "hsn_rule" if rule.hsn_prefix else "category_rule", slab)
     if product_rate is not None:
         return Resolved(product_rate, None, None, "product")
     return Resolved(None, None, None, "none")
@@ -144,7 +146,7 @@ def list_rules(category_id: UUID | None = None, hsn_prefix: str | None = None,
                 if key not in latest or it["effective_from"] > latest[key]["effective_from"]:
                     latest[key] = it
             items = list(latest.values())
-    return respond({"items": items, "next_cursor": None}, user)
+    return respond({"items": items, "next_cursor": None, "total_estimate": len(items), "total_is_capped": False}, user)
 
 
 @router.post("/gst-rates", status_code=201)

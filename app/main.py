@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Request
 
@@ -29,12 +30,12 @@ async def reject_card_and_aadhaar(request: Request) -> None:
 
 def create_app() -> FastAPI:
     from app.auth.router import router as auth_router
-    from app.modules import (alerts, catalogue, counts, customers, expenses, gst_rates, health, imports, locations,
-                             purchasing, reports, users)
+    from app.modules import (alerts, catalogue, client_events, counts, customers, expenses, gst_rates, health, home,
+                             imports, locations, purchasing, reports, users)
     from app.modules.sales import credit_notes, invoices
     from app.modules.stock import router as stock
 
-    app = FastAPI(title="Clasicos Central API", version="1a",
+    app = FastAPI(title="Clasicos Central API", version="2",
                   description="Phase 1a: catalogue, stock ledger, purchases, GST invoices, returns, counts, "
                               "write-offs, expenses, alerts. Money is integer paise; quantities are decimal strings.",
                   dependencies=[Depends(reject_card_and_aadhaar)], openapi_url=f"{API}/openapi.json",
@@ -42,7 +43,7 @@ def create_app() -> FastAPI:
     install_handlers(app)
     for r in (health.router, auth_router, users.router, locations.router, catalogue.router, purchasing.router,
               stock.router, counts.router, customers.router, invoices.router, credit_notes.router, expenses.router,
-              alerts.router, imports.router, reports.router, gst_rates.router):
+              alerts.router, imports.router, reports.router, gst_rates.router, home.router, client_events.router):
         app.include_router(r, prefix=API)
 
     @app.middleware("http")
@@ -51,6 +52,9 @@ def create_app() -> FastAPI:
         resp.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Cache-Control"] = resp.headers.get("Cache-Control", "no-store")
+        # The client compares this with its own clock and warns when they differ (Phase 2, 8.9).
+        resp.headers["X-Server-Time"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        resp.headers["Access-Control-Expose-Headers"] = "X-Server-Time, Idempotent-Replayed"
         return resp
 
     return app

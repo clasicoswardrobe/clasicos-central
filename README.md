@@ -1,6 +1,8 @@
-# Clasicos Central: Phase 1a API
+# Clasicos Central
 
-This is the Phase 1a core of the business platform, built to `phase-1a-api-spec.md`. It covers the catalogue, purchases with FIFO batches, the stock ledger, GST invoices with gap-free numbers, cancellations, COD, credit notes, counts, write-offs, expenses, owner alerts, the one-time Shopify import, CA exports and backups.
+The business platform: the Phase 1a API (`app/`) and the Phase 2 web app (`web/`).
+
+The Phase 1a core is built to `phase-1a-api-spec.md`. It covers the catalogue, purchases with FIFO batches, the stock ledger, GST invoices with gap-free numbers, cancellations, COD, credit notes, counts, write-offs, expenses, owner alerts, the one-time Shopify import, CA exports and backups.
 
 It is built with Python 3.13, FastAPI, SQLAlchemy Core with psycopg 3, PostgreSQL 16 and Alembic.
 
@@ -45,6 +47,134 @@ docker compose --profile worker up -d worker             # optional: scheduled j
   docker compose up -d api && docker compose exec -T api python -m app.demo_data
   ```
 
+## The web app (Phase 2)
+
+One responsive web app for phones, tablets and desktops, built to `phase-2-api-spec.md`. It is installable as a PWA. It uses React 19, TypeScript, Vite, React Router and TanStack Query, with its own design system in `web/src/design/` (tokens and CSS Modules).
+
+### Try it in Docker
+
+```sh
+docker compose up -d --build api web                     # web app on http://localhost:8080
+docker compose exec -T api python -m app.demo_data       # demo data, if not loaded yet
+```
+
+Sign in with the demo logins above. Staff and the owner see different screens.
+
+nginx serves the app and passes `/api/` to the API. The app and the API share one origin, so the session can be an httpOnly cookie.
+
+### Try it on a phone
+
+Put the phone on the same Wi-Fi as this computer, then:
+
+```sh
+WEB_BIND=0.0.0.0 docker compose up -d web
+```
+
+Open `http://<this computer's LAN IP>:8080` on the phone.
+
+- The demo Compose sets `COOKIE_SECURE=false`, because the LAN address is plain http.
+- Production must run over HTTPS with the default, `COOKIE_SECURE=true`.
+- Installing the app ("Add to Home screen") and the offline shell need HTTPS or `localhost`. Over plain http on the LAN, everything else works.
+
+### Develop
+
+```sh
+cd web
+npm ci
+npm run dev            # http://127.0.0.1:5173; /api is passed to the API on :8000
+```
+
+| Check | Command |
+|---|---|
+| Types | `npm run typecheck` |
+| Lint, incl. no bare text in JSX | `npm run lint` |
+| Unit and component tests (Vitest) | `npm test` |
+| Production build | `npm run build` |
+| Initial JS budget (250 KB gzipped) | `npm run size` |
+| End to end, at 360×800 and 1280×800, with axe | `npm run e2e` |
+| Mobile first load (Lighthouse, throttled 4G) | `npm run perf:lighthouse` |
+
+`npm run e2e` resets `clasicos_demo` first and runs against the Docker stack on `:8080`.
+- Point it elsewhere with `E2E_BASE_URL`.
+- Set `E2E_RESET=0` to keep the data as it is.
+- After an intended design change, refresh the screenshot baselines with `npm run e2e:update`.
+
+Where things are:
+
+- `web/src/i18n/en.ts`: every on-screen string. Keys are type-checked, and ESLint refuses bare text in JSX.
+- `web/src/lib/`: money (paise, never floating point), quantities, IST dates, Idempotency-Key handling, and encrypted drafts (AES-GCM in IndexedDB, with a per-user key from `GET /me`).
+- `web/src/api/client.ts`: cookie and `X-CSRF`, retries, error mapping, and the clock check against `X-Server-Time`.
+- `web/src/screens/`: one folder per area. Each screen is loaded on demand.
+- `docs/design-review-sheet.md`: the owner's sign-off sheet for the design review.
+
+The colours are a neutral placeholder. Swap the brand colours into `web/src/design/tokens.css`; `npm test` checks every text and background pair for WCAG AA contrast.
+
+### API additions for Phase 2
+
+- **Sign-in:** `POST /auth/login` also sets an httpOnly cookie.
+  - Cookie-authenticated writes must send `X-CSRF: 1`.
+  - Bearer tokens still work for Postman and scripts.
+- **New endpoints:**
+  - `GET /home` and `GET /search`
+  - `GET /variants/lookup`
+  - `POST /invoices/preview` (the same pricing code as saving)
+  - `POST /invoices/{id}/credit-notes/preview`
+  - `GET /counts/{id}/next-lines`
+  - `GET /write-offs/{id}`
+  - `GET /alerts?since=`
+  - `POST /client-events`
+- **On every response or list:** an `X-Server-Time` header on every response; `total_estimate` and `q` on every list.
+- **Staff restrictions:**
+  - Discounts, price changes and gifts are owner-only.
+  - Counts are blind: no system quantity or gap.
+  - Customer phones are masked, except for the customer's creator and the owner.
+- **Form errors:** use the `lines[0].qty` form for field paths.
+- **Draft key:** `GET /me` returns a `draft_key`, rotated on sign-out and on a password change.
+- **Migration `0003`:** adds the draft key column and an index for alert polling.
+
+### Customers, purchases, stock, products, invoices, Home and suppliers (after the design review)
+
+- **Customers:**
+  - `GET /customers` rows carry `orders_count`, `last_purchase_at`, `tier` and (owner only) `total_spent_paise`. The spend is net of returns, with cancelled bills left out.
+  - Filters: `segment` (`all`, `active` = bought in 90 days, `new` = added in 30 days, `opted_in`, `vip`) and `state_code`.
+  - `GET /customers/summary` gives the header counts.
+  - **VIP rule:** a customer is VIP once their net spend reaches `VIP_SPEND_PAISE` (default `1000000`, which is ₹10,000).
+- **Purchases:**
+  - **Payment:** each bill is `paid` (with `payment_mode` and `paid_on`) or `unpaid` (with an optional `due_date`). `POST /purchases/payments` marks one or more unpaid bills paid, all or none. Bills recorded before migration `0004` count as paid, with no mode.
+  - **Supplier's bill:** `POST /purchases/{id}/bill` attaches a PDF or photo; `GET /attachments/{id}` downloads it (owner only).
+  - **Export:** `GET /exports/purchases` returns a CSV of the list filters, or of selected `ids`. Owner only.
+  - **Drafts:** `/purchase-drafts` (list, create, read, update, delete) keeps unfinished purchases on the server. Saving a purchase with `draft_id` removes its draft.
+  - **List and summary:** `GET /purchases` takes `status` and `payment` (`paid`, `unpaid`, `overdue`) filters. `GET /purchases/summary` returns totals for the period, the period before, the top supplier, and the amount owed.
+  - **Migration `0004`:** adds the payment columns, the bill link and the `purchase_drafts` table.
+- **Stock:**
+  - `GET /stock` rows carry `category_name` and `image_attachment_id` (the product's first photo). Filters: `level` (`in`, `low` = at or below the minimum, `out` = none left), `category_id`, and `q`, which also matches the category name.
+  - `GET /stock/summary` gives the screen's cards: items, units, stock value (owner only), in, low and out counts, movements today and the last count.
+  - `GET /exports/stock` returns the list as CSV, with the same filters or selected `variant_ids`. Owner only.
+  - `GET /images/{attachment_id}` serves product photos to any signed-in user. Other attachments stay owner only.
+  - `GET /purchases/reorder-lines?variant_ids=&location_id=` pre-fills a purchase from Stock → Reorder. For each item it suggests enough to get back to twice the minimum (1 if no minimum is set), and gives the last unit price, GST rate and supplier. Owner only.
+- **Products:**
+  - `GET /products` rows carry `variant_count`, `price_min_paise` and `price_max_paise`, `stock_qty` (units at the store and godown), `options` (each variant axis with its values, sizes in wearing order), `skus`, `style_code` and `image_attachment_id`. `style_code` is the code at the end of the name (`... - CLS0191`) when every SKU starts with it, otherwise the SKU stem the variants share. `q` also matches the start of an HSN code.
+  - `GET /products/summary` gives the cards and tab counts: total, active, archived, missing HSN, active variants, average selling price, and the HSN codes in use.
+  - `POST /products/bulk` sets `hsn_code`, `gst_rate` and/or `status` on up to 500 products at once. Archiving archives their variants too. Owner only.
+  - `GET /exports/products` returns a CSV of the list filters, or of selected `ids`. Owner only.
+  - The web app's **Import products** screen runs the Shopify import (below): a dry run first, then a commit once you've read the report.
+- **Invoices:**
+  - `GET /invoices` takes `state` (`paid` = money received, `cod_pending`, `cancelled`) and `payment_type` filters.
+  - `GET /invoices/summary` gives the tab counts for the same filters. The owner also gets total invoiced, collected, COD pending and cancelled amounts; staff get counts of their own invoices only.
+  - `GET /invoices/print?ids=` returns up to 100 invoices in one PDF, each on its own page (`download=true` for an attachment).
+  - `GET /exports/invoice-list` returns the list as CSV, with its filters or selected `ids`. Owner only. The CA's GST register is still `GET /exports/invoices?fy=`.
+- **Home:**
+  - `GET /home` gives the owner `sales_by_hour`, `sales_by_day` (30 days), `yesterday_sales_paise`, `store_sales_paise` / `online_sales_paise`, today's expenses (`expenses_today_count`, `expenses_today_paise`, `expense_categories_today`), `daily_expense_budget_paise`, up to 3 `cod_orders` awaiting collection and the 5 `top_items_today`.
+  - `DAILY_EXPENSE_BUDGET_PAISE` in `.env` sets the daily expense budget behind the Home progress bar (default ₹10,000; `0` hides the bar).
+  - Every page's header has a search box (⌘K or Ctrl+K) over invoices, items, customers and products, using `GET /search`.
+  - The owner switches the location this device works at from the top of the sidebar. Staff see it but can't change it.
+- **Suppliers:**
+  - Suppliers now have a contact person, an email (encrypted, like the phone) and a city (migration `0005`).
+  - `GET /suppliers` rows carry `bills_count`, `total_purchases_paise`, `last_purchase_date`, `payable_paise`, `unpaid_bills`, `overdue_bills`, `next_due_date`, `payable_state` (`settled`, `due` or `overdue`) and the `categories` bought from them, biggest spend first. Reversed bills are left out. Filters: `q` (name, GSTIN, contact, email, city, category, or 4+ phone digits), `state_code`, `category_id`, `payable` (`pending` = anything owed, `due`, `overdue`, `settled`), `status`, `ids`. Staff get the counts and states, not the amounts.
+  - `GET /suppliers/summary` gives the cards and tab counts: suppliers (active, inactive, owed money), unpaid and overdue bills, and for the owner the total owed, this month's purchases and the category bought most (share of all goods bought).
+  - `POST /suppliers/bulk` makes up to 500 suppliers active or inactive. `GET /exports/suppliers` returns the list as CSV. Owner only.
+  - In the web app, **New purchase** on a supplier opens a bill with that supplier chosen (`/purchases/new?supplier=`), and a supplier's row opens their bills (`/purchases?supplier=`).
+
 ## Tests
 
 ```sh
@@ -63,6 +193,7 @@ There is one test group for each item in spec §12.1, and each group lives in on
 - `test_gst_rates_gstin.py`: threshold rates, rate versions, and the GSTIN kept on the location and stored on each invoice.
 - `test_import.py`: the Shopify import, including a run on the real export in `tests/fixtures/shopify_products_export.csv`.
 - `test_backups.py`: an encrypted dump, then a restore into a scratch database with row counts compared.
+- `test_phase2_api.py`: the Phase 2 additions. Covers the preview matching the saved invoice and writing nothing, staff pricing refused, lookup, search masking and scope, home, next-lines, alerts since, cookie sign-in with CSRF and the draft key, and the client-event field check.
 
 ## Conventions
 
@@ -184,4 +315,4 @@ Before go-live, still open:
 - Write the breach response plan (§10.7).
 - Set up the off-site copy of `BACKUP_DIR`.
 
-The migration `0001` is frozen SQL (`migrations/versions/0001_initial.sql`). `0002` adds the GST rate rules, `invoices.seller_gstin` and the certificate link. Put future schema changes in new Alembic revisions.
+The migration `0001` is frozen SQL (`migrations/versions/0001_initial.sql`). `0002` adds the GST rate rules, `invoices.seller_gstin` and the certificate link. `0003` adds `users.draft_key_encrypted` and an index on `alerts.updated_at`. Put future schema changes in new Alembic revisions.

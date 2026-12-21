@@ -1,0 +1,71 @@
+.who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 180px;
+}
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--colour-brand-soft);
+  color: var(--colour-brand-hover);
+  font-size: var(--type-12);
+  font-weight: var(--weight-bold);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.contactLink {
+  display: block;
+  min-height: 24px;
+  line-height: 24px;
+  color: var(--colour-text-secondary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.contactLink:hover {
+  color: var(--colour-brand-hover);
+  text-decoration: underline;
+}
+.cats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.owed {
+  color: var(--colour-text-primary);
+}
+.owedOverdue {
+  color: var(--colour-danger);
+}
+/* "New purchase" keeps its words only where the table has room; the icon and name stay for everyone. */
+.wideOnly {
+  display: none;
+}
+@media (min-width: 1600px) {
+  .wideOnly {
+    display: inline;
+  }
+}
+.email {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+/* The initials in the table need room the 1280px layout doesn't have; cards keep them. */
+.rowAvatar {
+  display: none;
+}
+@media (min-width: 1440px) {
+  .rowAvatar {
+    display: inline-flex;
+  }
+}

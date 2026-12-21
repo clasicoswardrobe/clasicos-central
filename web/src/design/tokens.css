@@ -1,0 +1,94 @@
+/*
+ * Design tokens (Phase 2, 7.1). Every component reads these variables, so the look changes here
+ * in one place. Palette from the owner's dashboard mock-up (December 2026). Text pairs
+ * are checked for WCAG AA contrast by src/design/tokens.test.ts.
+ */
+:root {
+  /* colour: bright blue brand on cool greys, with a dark navy navigation rail */
+  --colour-brand: #2563eb;
+  --colour-brand-hover: #1d4ed8;
+  --colour-brand-contrast: #ffffff;
+  --colour-brand-soft: #eaf1fe;
+  --colour-surface: #f4f6fa;
+  --colour-surface-raised: #ffffff;
+  --colour-surface-sunken: #f1f4f9;
+  --colour-text-primary: #0f172a;
+  --colour-text-secondary: #4f5d72;
+  --colour-border: #e3e8ef;
+  --colour-border-control: #d5dce6; /* buttons: their text identifies them */
+  --colour-border-strong: #7d889b; /* inputs and controls: at least 3:1 against the surface */
+  --colour-focus: #2563eb;
+  --colour-success: #15723a;
+  --colour-success-soft: #e8f6ee;
+  --colour-warning: #8a4b00;
+  --colour-warning-soft: #fef4e4;
+  --colour-warning-border: #f6d7a7;
+  --colour-danger: #c0262d;
+  --colour-danger-contrast: #ffffff;
+  --colour-danger-soft: #fdeced;
+  --colour-info: #1d4ed8;
+  --colour-info-soft: #eef4ff;
+  --colour-info-border: #c9dafb;
+  --colour-overlay: rgb(15 23 42 / 45%);
+
+  /* navigation rail (dark) */
+  --colour-nav-bg: #0f1b2d;
+  --colour-nav-raised: #18263b;
+  --colour-nav-text: #d3dbe6;
+  --colour-nav-muted: #8e9db2;
+  --colour-nav-active: #2563eb;
+  --colour-nav-active-text: #ffffff;
+  --colour-nav-border: #22324a;
+
+  /* charts: one series uses the brand hue; text never wears it */
+  --colour-chart-line: #2563eb;
+  --colour-chart-fill: rgb(37 99 235 / 10%);
+  --colour-chart-grid: #e8edf3;
+
+  /* type: 12, 14, 16, 18, 22, 28 */
+  --font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --type-12: 0.75rem;
+  --type-14: 0.875rem;
+  --type-16: 1rem;
+  --type-18: 1.125rem;
+  --type-22: 1.375rem;
+  --type-28: 1.75rem;
+  --line-tight: 1.25;
+  --line-body: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 650;
+
+  /* space: 4 px base */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* radius and elevation (three levels) */
+  --radius-1: 4px;
+  --radius-2: 8px;
+  --radius-3: 12px;
+  --elevation-1: 0 1px 2px rgb(15 23 42 / 4%), 0 1px 3px rgb(15 23 42 / 4%);
+  --elevation-2: 0 4px 16px rgb(15 23 42 / 8%);
+  --elevation-3: 0 16px 40px rgb(15 23 42 / 16%);
+
+  /* touch and motion */
+  --touch-min: 44px;
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --nav-rail-width: 248px;
+  --top-bar-height: 88px;
+  --nav-bottom-height: 64px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}

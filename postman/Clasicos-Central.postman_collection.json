@@ -91,6 +91,22 @@
     {
       "key": "cancel_invoice_id",
       "value": ""
+    },
+    {
+      "key": "preview_invoice_id",
+      "value": ""
+    },
+    {
+      "key": "preview_line_id",
+      "value": ""
+    },
+    {
+      "key": "unpaid_purchase_id",
+      "value": ""
+    },
+    {
+      "key": "product_id",
+      "value": ""
     }
   ],
   "item": [
@@ -1527,6 +1543,1278 @@
       ]
     },
     {
+      "name": "Phase 2 (web app)",
+      "description": "Endpoints the web app uses (phase-2-api-spec.md section 4).",
+      "item": [
+        {
+          "name": "Home",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "home"
+              ]
+            },
+            "description": "Today's figures. The owner also gets trends: sales by hour and for 30 days, yesterday's sales, the store / online split, expenses against the daily budget (DAILY_EXPENSE_BUDGET_PAISE), up to 3 COD orders awaiting collection and the top 5 items sold today."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('has today', () => pm.expect(pm.response.json().today).to.be.an('object'));",
+                  "pm.test('trends for the dashboard', () => { const o = pm.response.json().owner_only; pm.expect(o.sales_by_day).to.have.length(30); pm.expect(o).to.have.property('yesterday_sales_paise'); pm.expect(o).to.have.property('store_sales_paise'); pm.expect(o).to.have.property('online_sales_paise'); pm.expect(o.cod_orders).to.be.an('array'); pm.expect(o.top_items_today).to.be.an('array'); pm.expect(o).to.have.property('daily_expense_budget_paise'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search everything",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/search?q=CLS&location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "CLS"
+                },
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Products, variants (with stock at location_id), customers (phone masked) and invoices. q needs 2+ characters."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Variant lookup (scan)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/variants/lookup?code=cls0186-pink-m&location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "variants",
+                "lookup"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "cls0186-pink-m"
+                },
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Case-insensitive SKU match, with price, HSN, GST rate and quantity available. 404 unknown, 409 archived."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('found', () => pm.expect(pm.response.json().sku).to.eql('CLS0186-PINK-M'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invoice preview (writes nothing)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "preview"
+              ]
+            },
+            "description": "Same pricing as saving. No Idempotency-Key, takes no number. Warnings: stock_short, missing_hsn_code, missing_gst_rate, gst_rate_slab_changed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"location_id\": \"{{store_id}}\",\n  \"payment_type\": \"upi\",\n  \"lines\": [\n    { \"variant_id\": \"{{variant_id}}\", \"qty\": \"2\" }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('can_save present', () => pm.expect(pm.response.json()).to.have.property('can_save'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create invoice to preview a return (saves preview_invoice_id)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}",
+                "description": "A new key per request; resend the same key to test retries"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"location_id\": \"{{store_id}}\",\n  \"payment_type\": \"upi\",\n  \"customer_id\": \"{{customer_id}}\",\n  \"lines\": [\n    {\n      \"variant_id\": \"{{variant_id}}\",\n      \"qty\": \"1\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const j = pm.response.json();",
+                  "pm.collectionVariables.set('preview_invoice_id', j.id);",
+                  "pm.collectionVariables.set('preview_line_id', j.lines[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Credit note preview (owner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/{{preview_invoice_id}}/credit-notes/preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "{{preview_invoice_id}}",
+                "credit-notes",
+                "preview"
+              ]
+            },
+            "description": "What the credit note would be, without creating it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lines\": [\n    {\n      \"invoice_line_id\": \"{{preview_line_id}}\",\n      \"qty\": \"1\",\n      \"resellable\": true,\n      \"reason_code\": \"size_issue\",\n      \"reason_text\": \"Needed a bigger size\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Count next lines",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/counts/{{count_id}}/next-lines?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "counts",
+                "{{count_id}}",
+                "next-lines"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Lines to count in SKU order; after= pages on. The system figure only for the owner with include_system_qty=true."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Alerts since",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/alerts?since=2026-01-01T00:00:00Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "alerts"
+              ],
+              "query": [
+                {
+                  "key": "since",
+                  "value": "2026-01-01T00:00:00Z"
+                }
+              ]
+            },
+            "description": "Alerts changed after since, any status, plus server_time for the next poll."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('server_time', () => pm.expect(pm.response.json()).to.have.property('server_time'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Write-off detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/write-offs/{{writeoff_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "write-offs",
+                "{{writeoff_id}}"
+              ]
+            },
+            "description": "The owner sees estimated_cost_paise (the loss) while it is pending."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Client event (page view)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/client-events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "client-events"
+              ]
+            },
+            "description": "Route patterns and error codes only; any other field is refused.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    {\n      \"type\": \"page_view\",\n      \"route\": \"/invoices/:id\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customer directory summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/customers/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "customers",
+                "summary"
+              ]
+            },
+            "description": "Owner: totals for the directory cards (all, new, active, opted in, VIP, average spend)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('counts and owner average', () => { const j = pm.response.json(); pm.expect(j.total).to.be.a('number'); pm.expect(j).to.have.property('avg_spent_paise'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customers who bought recently",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/customers?segment=active",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "customers"
+              ],
+              "query": [
+                {
+                  "key": "segment",
+                  "value": "active"
+                }
+              ]
+            },
+            "description": "segment=all|active|new|opted_in|vip; each row has orders, net spend, last purchase and tier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('rows carry orders and spend', () => pm.response.json().items.forEach(c => { pm.expect(c.orders_count).to.be.above(0); pm.expect(c).to.have.property('total_spent_paise'); }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Purchases summary (period)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/purchases/summary?from=2026-12-01&to=2026-12-31",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchases",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Cards on the Purchases screen: total for the period and the one before, unpaid bills, overdue count and top supplier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('bills, money and top supplier', () => { const j = pm.response.json(); pm.expect(j.bills).to.be.a('number'); pm.expect(j).to.have.property('total_paise'); pm.expect(j).to.have.property('top_supplier'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Suppliers (with purchase figures)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers"
+              ]
+            },
+            "description": "Each supplier with bills, spend, last bill, what is owed (payable_state settled / due / overdue, next due date) and the categories bought. Filters: q, state_code, category_id, payable (pending, due, overdue, settled), status, ids."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const items = pm.response.json().items;",
+                  "pm.test('figures on each row', () => { pm.expect(items[0]).to.have.property('payable_state'); pm.expect(items[0]).to.have.property('bills_count'); pm.expect(items[0].categories).to.be.an('array'); });",
+                  "if (items.length) pm.collectionVariables.set('supplier_id', items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Suppliers owed money",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers?payable=pending",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers"
+              ],
+              "query": [
+                {
+                  "key": "payable",
+                  "value": "pending"
+                }
+              ]
+            },
+            "description": "Cards on the Purchases screen: total for the period and the one before, unpaid bills, overdue count and top supplier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('only owed', () => pm.response.json().items.forEach((s) => pm.expect(s.payable_state).to.not.equal('settled')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Supplier summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "summary"
+              ]
+            },
+            "description": "Cards on the Purchases screen: total for the period and the one before, unpaid bills, overdue count and top supplier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('cards', () => { const j = pm.response.json(); pm.expect(j.total).to.be.a('number'); pm.expect(j).to.have.property('payable_total_paise'); pm.expect(j).to.have.property('month_purchases_paise'); pm.expect(j).to.have.property('top_category'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Supplier bulk (make active)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/bulk",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "bulk"
+              ]
+            },
+            "description": "Cards on the Purchases screen: total for the period and the one before, unpaid bills, overdue count and top supplier.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\n    \"{{supplier_id}}\"\n  ],\n  \"active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('updated', () => pm.expect(pm.response.json().updated).to.equal(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export suppliers (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exports/suppliers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exports",
+                "suppliers"
+              ]
+            },
+            "description": "Cards on the Purchases screen: total for the period and the one before, unpaid bills, overdue count and top supplier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('csv header', () => pm.expect(pm.response.text().split('\\n')[0]).to.include('Supplier,Contact,Phone'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unpaid purchase bills",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/purchases?payment=unpaid",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchases"
+              ],
+              "query": [
+                {
+                  "key": "payment",
+                  "value": "unpaid"
+                }
+              ]
+            },
+            "description": "payment=unpaid|paid|overdue. Saves the first unpaid bill as unpaid_purchase_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const items = pm.response.json().items;",
+                  "pm.test('all unpaid', () => items.forEach(p => pm.expect(p.payment_status).to.eql('unpaid')));",
+                  "if (items.length) pm.collectionVariables.set('unpaid_purchase_id', items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mark a purchase bill paid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/purchases/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchases",
+                "payments"
+              ]
+            },
+            "description": "Owner only. Marks one or more bills paid, all or nothing.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purchase_ids\": [\n    \"{{unpaid_purchase_id}}\"\n  ],\n  \"payment_mode\": \"bank_transfer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('one paid', () => pm.expect(pm.response.json().paid).to.eql(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export purchases (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exports/purchases",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exports",
+                "purchases"
+              ]
+            },
+            "description": "Owner only. Purchases as CSV, with the list's filters or ids for a selection."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('CSV with a header row', () => { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); pm.expect(pm.response.text()).to.match(/^Bill date,Bill number,Supplier/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Purchase drafts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/purchase-drafts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchase-drafts"
+              ]
+            },
+            "description": "Owner only. Bills saved as drafts on the server, to finish later on any device."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('a list', () => pm.expect(pm.response.json().items).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stock summary (cards)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/stock/summary?location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "stock",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Figures for the Stock screen's cards: items, units, stock value (owner only), in stock / low / out counts, movements today and the last count."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('levels and value', () => { const j = pm.response.json(); ['skus','in','low','out','movements_today'].forEach(k => pm.expect(j[k]).to.be.a('number')); pm.expect(j).to.have.property('stock_value_paise'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Low stock only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/stock?location_id={{store_id}}&level=low",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "stock"
+              ],
+              "query": [
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                },
+                {
+                  "key": "level",
+                  "value": "low"
+                }
+              ]
+            },
+            "description": "Stock rows at or below their minimum but not zero. level=in|low|out; category_id and q filter too."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('every row is low', () => pm.response.json().items.forEach(r => { pm.expect(Number(r.qty_on_hand)).to.be.above(0); pm.expect(Number(r.qty_on_hand)).to.be.at.most(Number(r.minimum_level)); }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export stock (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exports/stock?location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exports",
+                "stock"
+              ],
+              "query": [
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Owner only. The stock list as CSV, with the same filters as /stock, or variant_ids for a selection."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('CSV with a header row', () => { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); pm.expect(pm.response.text()).to.match(/^SKU,Product,Category/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reorder lines (pre-fill a purchase)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/purchases/reorder-lines?variant_ids={{variant_id}}&location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "purchases",
+                "reorder-lines"
+              ],
+              "query": [
+                {
+                  "key": "variant_ids",
+                  "value": "{{variant_id}}"
+                },
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Owner only. For each variant: a suggested quantity (back up to twice the minimum), and the last unit price, GST rate and supplier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('one suggestion', () => { const j = pm.response.json(); pm.expect(j.items).to.have.length(1); pm.expect(Number(j.items[0].suggested_qty)).to.be.above(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Products with price, sizes and stock (saves product_id)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products?status=active",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active"
+                }
+              ]
+            },
+            "description": "Each row has the active variants' count and price range, sellable stock, option values per axis (sizes in wearing order), the product code and its first photo."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('list columns', () => { const r = j.items[0]; ['variant_count','price_min_paise','price_max_paise','stock_qty','options','style_code','category_name'].forEach(k => pm.expect(r).to.have.property(k)); });",
+                  "try { pm.collectionVariables.set('product_id', j.items[0].id); } catch (e) {}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Products summary (cards and tabs)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products",
+                "summary"
+              ]
+            },
+            "description": "Totals for the Products screen: products, active, archived, missing HSN, active variants, average selling price, and the HSN codes in use."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('counts', () => { const j = pm.response.json(); ['total','active','archived','missing_hsn','active_variants'].forEach(k => pm.expect(j[k]).to.be.a('number')); pm.expect(j.hsn_codes).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Products missing an HSN code",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/products?status=active&without_hsn=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active"
+                },
+                {
+                  "key": "without_hsn",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "The Missing HSN tab: active products that can't be invoiced until an HSN code is added."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('none has HSN', () => pm.response.json().items.forEach(r => pm.expect(r.hsn_code).to.equal(null)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set HSN and GST on products (bulk)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/products/bulk",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "products",
+                "bulk"
+              ]
+            },
+            "description": "Owner only. Sets hsn_code, gst_rate and/or status on several products at once. Archiving archives their variants too.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\n    \"{{product_id}}\"\n  ],\n  \"hsn_code\": \"6204\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('one updated', () => pm.expect(pm.response.json().updated).to.equal(1));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export products (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exports/products?status=active",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exports",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "active"
+                }
+              ]
+            },
+            "description": "Owner only. Products as CSV, with the list's filters or ids for a selection."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('CSV with a header row', () => { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); pm.expect(pm.response.text()).to.match(/^Product,Style code,Category/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invoices summary (cards and tabs)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "summary"
+              ]
+            },
+            "description": "Tab counts (all, paid, COD pending, cancelled) for the list's filters; the owner also gets total invoiced, collected, COD pending and cancelled amounts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('counts and money', () => { const j = pm.response.json(); ['all','paid','cod_pending','cancelled'].forEach(k => pm.expect(j[k]).to.be.a('number')); pm.expect(j).to.have.property('collected_paise'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invoices awaiting COD",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices?state=cod_pending",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices"
+              ],
+              "query": [
+                {
+                  "key": "state",
+                  "value": "cod_pending"
+                }
+              ]
+            },
+            "description": "state=paid|cod_pending|cancelled are the list's tabs; payment_type=cash|upi|card|cod|marketplace filters by mode."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('all COD pending', () => pm.response.json().items.forEach(i => { pm.expect(i.status).to.equal('issued'); pm.expect(i.payment_status).to.equal('cod_pending'); }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Print invoices (one PDF)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/print?ids={{invoice_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "print"
+              ],
+              "query": [
+                {
+                  "key": "ids",
+                  "value": "{{invoice_id}}"
+                }
+              ]
+            },
+            "description": "Up to 100 invoices in one PDF, each on its own page. download=true sends it as an attachment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('a PDF', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/pdf'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Export invoice list (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/exports/invoice-list",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "exports",
+                "invoice-list"
+              ]
+            },
+            "description": "Owner only. The invoice list as CSV with its filters or selected ids. For the CA's GST register use /exports/invoices?fy=."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('CSV with a header row', () => { pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv'); pm.expect(pm.response.text()).to.match(/^Invoice,Date,Time,Customer/); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Staff view (run last)",
       "item": [
         {
@@ -1624,6 +2912,131 @@
               ]
             }
           }
+        },
+        {
+          "name": "Home as staff (no money)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/home",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "home"
+              ]
+            },
+            "description": "Staff get their own counts only, no sales_paise and no owner_only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no money', () => { const j = pm.response.json(); pm.expect(j).to.not.have.property('owner_only'); pm.expect(j.today).to.not.have.property('sales_paise'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Supplier summary as staff (no money)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/suppliers/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "suppliers",
+                "summary"
+              ]
+            },
+            "description": "Staff get their own counts only, no sales_paise and no owner_only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('no money', () => { const j = pm.response.json(); pm.expect(j).to.not.have.property('payable_total_paise'); pm.expect(j).to.not.have.property('top_category'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stock summary as staff (no value)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/stock/summary?location_id={{store_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "stock",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "location_id",
+                  "value": "{{store_id}}"
+                }
+              ]
+            },
+            "description": "Staff get the counts but never the stock value."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('no stock value', () => pm.expect(pm.response.json()).to.not.have.property('stock_value_paise'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invoices summary as staff (no money)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/invoices/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "invoices",
+                "summary"
+              ]
+            },
+            "description": "Staff get the counts of their own invoices, never the amounts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "pm.test('no money', () => pm.expect(pm.response.json()).to.not.have.property('total_paise'));"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Logout",

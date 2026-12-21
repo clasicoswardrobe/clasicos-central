@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     business_address: str = ""
     business_state_code: str = "32"  # default state for seeded locations; editable per location
 
+    cookie_secure: bool = True  # set false only for plain-http LAN testing
+    vip_spend_paise: int = 1_000_000  # a customer is VIP once their net spend reaches this (₹10,000)
+    daily_expense_budget_paise: int = 1_000_000  # Home compares today's expenses with this (₹10,000); 0 hides it
     session_hours: int = 8
     session_max_hours: int = 24
     idempotency_hours: int = 24

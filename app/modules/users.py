@@ -39,7 +39,7 @@ class PasswordResetIn(BaseModel):
 def list_users(user: CurrentUser = Depends(owner_only)):
     with tx() as conn:
         r = conn.execute(select(*USER_PUBLIC).order_by(users.c.username)).fetchall()
-    return respond({"items": rows(r), "next_cursor": None}, user)
+    return respond({"items": rows(r), "next_cursor": None, "total_estimate": len(r), "total_is_capped": False}, user)
 
 
 @router.post("/users", status_code=201)

@@ -14,7 +14,7 @@ from sqlalchemy.engine import Row, RowMapping
 # Never sent to staff, wherever they appear in a response.
 STAFF_HIDDEN = frozenset({
     "cost_paise", "unit_cost_paise", "landed_unit_cost_paise", "stock_value_paise",
-    "value_paise", "margin_paise", "total_cost_paise",
+    "value_paise", "margin_paise", "total_cost_paise", "estimated_cost_paise",
 })
 # Purchase money is cost information too; hidden from staff on purchase responses.
 PURCHASE_MONEY = frozenset({

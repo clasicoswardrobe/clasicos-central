@@ -1,0 +1,83 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tableWrap {
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius-3);
+  background: var(--colour-surface-raised);
+  overflow-x: auto; /* a safety net: columns are chosen per breakpoint so this rarely scrolls */
+  position: relative; /* keeps screen-reader-only text in cut-off cells inside, so the page never scrolls sideways */
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--colour-border);
+  vertical-align: middle;
+}
+.table th {
+  font-size: var(--type-14);
+  font-weight: var(--weight-medium);
+  color: var(--colour-text-secondary);
+  background: #f8fafc;
+  white-space: nowrap;
+}
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.table .right {
+  text-align: right;
+}
+.rowLink {
+  cursor: pointer;
+}
+/* The whole row opens the record, so its first-cell link drops the underline until hovered or focused. */
+.rowLink td > a {
+  text-decoration: none;
+}
+.rowLink:hover td > a,
+.rowLink td > a:focus-visible {
+  text-decoration: underline;
+}
+.rowLink:hover td {
+  background: var(--colour-surface-sunken);
+}
+.more {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--colour-text-secondary);
+  font-size: var(--type-14);
+}
+
+/* Bulk-selection checkboxes: an 18px box in a 44px hit area. */
+.table th.selectCell,
+.table td.selectCell {
+  width: 44px;
+  padding: 0 0 0 var(--space-2);
+}
+.selectHit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+.selectHit input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--colour-brand);
+  cursor: pointer;
+}
+.rowSelected td {
+  background: var(--colour-brand-soft);
+}

@@ -59,6 +59,23 @@ class Api:
     put = lambda self, p, b=None, **kw: self.call("PUT", p, b, **kw)  # noqa: E731
 
 
+def demo_bill_pdf(lines: list[str]) -> bytes:
+    """A one-page PDF with a few lines of text, standing in for a scanned supplier bill."""
+    text = "BT /F1 14 Tf 72 760 Td 18 TL " + " ".join(f"({ln.replace('(', '[').replace(')', ']')}) '" for ln in lines) + " ET"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            f"<< /Length {len(text)} >>\nstream\n{text}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{off:010d} 00000 n \n".encode() for off in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
 def login(username: str, password: str) -> Api:
     return Api(Api().post("/auth/login", {"username": username, "password": password})["token"])
 
@@ -135,20 +152,38 @@ def main() -> None:
                                                      "attributes": {"size": "m", "colour": "maroon", "sleeve_length": "full"}})
 
     # Purchases into the store
-    sup = o.post("/suppliers", {"name": "Demo Textiles", "gstin": "32AAACT1234F1Z9", "phone": "9000000101"})
-    sup2 = o.post("/suppliers", {"name": "Demo Gadgets Wholesale", "gstin": "29AAACG4321H1Z2"})
-    o.post("/purchases", {"supplier_id": sup["id"], "location_id": store, "bill_number": "DT-1001",
+    sup = o.post("/suppliers", {"name": "Demo Textiles", "gstin": "32AAACT1234F1Z9", "phone": "9000000101",
+                                     "contact_name": "Meera (demo)", "email": "orders@textiles.example", "city": "Kochi"})
+    sup2 = o.post("/suppliers", {"name": "Demo Gadgets Wholesale", "gstin": "29AAACG4321H1Z2",
+                                      "contact_name": "Arjun (demo)", "city": "Bengaluru"})
+    dt = o.post("/purchases", {"supplier_id": sup["id"], "location_id": store, "bill_number": "DT-1001",
                           "bill_date": (today_ist() - timedelta(days=10)).isoformat(), "transport_paise": 50000,
+                          "payment_mode": "bank_transfer",
                           "lines": [
                               {"variant_id": variants["CLS0186-PINK-M"]["id"], "qty": "8", "unit_price_paise": 42000, "gst_rate": "5"},
                               {"variant_id": variants["CLS0192-B-M"]["id"], "qty": "6", "unit_price_paise": 21000, "gst_rate": "5"},
                               {"variant_id": variants["CLS0191-WHITE-M"]["id"], "qty": "6", "unit_price_paise": 26000, "gst_rate": "5"},
                               {"variant_id": silk["id"], "qty": "4", "unit_price_paise": 140000, "gst_rate": "5"}]},
            idem=True)
+    # Bought on credit: due in 10 days
     o.post("/purchases", {"supplier_id": sup2["id"], "location_id": store, "bill_number": "DG-77",
                           "bill_date": (today_ist() - timedelta(days=5)).isoformat(),
+                          "payment_status": "unpaid", "due_date": (today_ist() + timedelta(days=10)).isoformat(),
                           "lines": [{"variant_id": earbuds["id"], "qty": "5", "unit_price_paise": 180000, "gst_rate": "18"}]},
            idem=True)
+
+    body, ctype = multipart({}, {"file": ("DT-1001.pdf", demo_bill_pdf(
+        ["Demo Textiles - Tax invoice DT-1001 (demo)", "Kurtis and salwar sets, 24 pieces", "Total Rs 12,869.00"]),
+        "application/pdf")})
+    o.call("POST", f"/purchases/{dt['id']}/bill", raw=body, content_type=ctype)
+    # An unfinished purchase saved as a draft, to finish later on any device
+    o.post("/purchase-drafts", {"supplier_id": sup["id"], "location_id": store, "bill_number": "DT-1002",
+                                "bill_date": today_ist().isoformat(), "total_paise": 320000, "lines_count": 1,
+                                "data": {"supplier": sup["id"], "location": store, "bill": "DT-1002",
+                                         "date": today_ist().isoformat(), "transport": None, "other": None,
+                                         "gstTotal": None, "notes": "", "pay": "unpaid", "mode": "", "paidOn": "", "due": "",
+                                         "lines": [{"variant_id": silk["id"], "sku": "DEMO-SILK-M", "name": "Silk festive kurti (demo)",
+                                                    "qty": "2", "price": 160000, "gst": "5"}]}})
 
     # Customers (made-up numbers)
     c1 = o.post("/customers", {"name": "Meera Nair (demo)", "phone": "9000000001", "state_code": "32",
@@ -166,7 +201,8 @@ def main() -> None:
                                    "lines": [line("CLS0186-PINK-M", 2), line("CLS0192-B-M", 1)]}, idem=True)
     asha.post("/invoices", {"location_id": store, "payment_type": "cash",
                             "lines": [line("CLS0191-WHITE-M", 1)]}, idem=True)
-    vinod.post("/invoices", {"location_id": store, "payment_type": "card", "discount_paise": 10000,
+    # Discounts are owner-only (Phase 2, 14.1)
+    o.post("/invoices", {"location_id": store, "payment_type": "card", "discount_paise": 10000,
                              "coupon_code": "DIWALI100", "lines": [line("CLS0186-PINK-M", 1), line("CLS0192-B-M", 2)]},
                idem=True)
     vinod.post("/invoices", {"location_id": store, "payment_type": "cash",
@@ -177,6 +213,9 @@ def main() -> None:
                                "customer_id": c2["id"], "place_of_supply_state": "29", "channel_order_ref": "WEB-5001",
                                "lines": [line("CLS0193-M-LIGHT-BURGUNDY", 1), line("CLS0186-PINK-L", 2)]}, idem=True)
     o.post(f"/invoices/{cod['id']}/dispatch", {})
+    # Priya also buys three earbuds in store: her net spend passes ₹10,000, so she shows as VIP
+    o.post("/invoices", {"location_id": store, "payment_type": "card", "customer_id": c2["id"],
+                         "lines": [{"variant_id": earbuds["id"], "qty": "3"}]}, idem=True)
     # A cancelled sale and a return
     wrong = asha.post("/invoices", {"location_id": store, "payment_type": "cash",
                                     "lines": [line("CLS0186-PINK-M", 1)]}, idem=True)

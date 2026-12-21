@@ -55,7 +55,7 @@ def damaged_location(conn: Connection) -> dict:
 def list_locations(user: CurrentUser = Depends(current_user)):
     with tx() as conn:
         r = conn.execute(select(locations).order_by(locations.c.code)).fetchall()
-    return respond({"items": rows(r), "next_cursor": None}, user)
+    return respond({"items": rows(r), "next_cursor": None, "total_estimate": len(r), "total_is_capped": False}, user)
 
 
 @router.post("/locations", status_code=201)

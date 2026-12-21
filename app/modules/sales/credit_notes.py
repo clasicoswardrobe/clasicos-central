@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, func, insert, or_, select, update
 
 from app.auth.deps import CurrentUser, current_user, owner_only
 from app.core import idempotency, validators as v
@@ -240,11 +240,32 @@ def create_credit_note_ep(invoice_id: UUID, body: CreditNoteIn, user: CurrentUse
                            lambda conn: create_credit_note(conn, user, invoice_id, body, key))
 
 
+@router.post("/invoices/{invoice_id}/credit-notes/preview")
+def preview_credit_note(invoice_id: UUID, body: CreditNoteIn, user: CurrentUser = Depends(owner_only)):
+    """The credit note as it would be saved now, so the return screen shows the credit total
+    before the owner confirms. It runs the real calculation inside a savepoint and rolls it back:
+    nothing is written and no number is used."""
+    import uuid as _uuid
+    with tx() as conn:
+        sp = conn.begin_nested()
+        try:
+            out = create_credit_note(conn, user, invoice_id, body, f"preview-{_uuid.uuid4()}")
+        finally:
+            sp.rollback()
+    out.pop("id", None)
+    out["credit_note_number"] = None
+    return respond(out, user)
+
+
 @router.get("/credit-notes")
 def list_credit_notes(from_: date | None = Query(None, alias="from"), to: date | None = None,
-                      invoice_id: UUID | None = None, page: Page = Depends(),
-                      user: CurrentUser = Depends(current_user)):
+                      invoice_id: UUID | None = None,
+                      search: str | None = Query(None, alias="q", description="Credit note or invoice number"),
+                      page: Page = Depends(), user: CurrentUser = Depends(current_user)):
     q = select(credit_notes, invoices.c.invoice_number).join(invoices, invoices.c.id == credit_notes.c.invoice_id)
+    if search:
+        q = q.where(or_(credit_notes.c.credit_note_number.ilike(f"%{search}%"),
+                        invoices.c.invoice_number.ilike(f"%{search}%")))
     if not user.is_owner:
         q = q.where(invoices.c.created_by == user.id)
     if from_:
@@ -255,7 +276,7 @@ def list_credit_notes(from_: date | None = Query(None, alias="from"), to: date |
         q = q.where(credit_notes.c.invoice_id == invoice_id)
     with tx() as conn:
         items, nxt = paginate(conn, q, page, {"created_at": credit_notes.c.created_at}, "-created_at", credit_notes.c.id)
-    return respond({"items": rows(items), "next_cursor": nxt}, user)
+    return respond({"items": rows(items), "next_cursor": nxt, **page.totals()}, user)
 
 
 @router.get("/credit-notes/{cn_id}")

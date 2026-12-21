@@ -27,6 +27,9 @@ services:
       PG_DUMP_CMD: pg_dump -h db -U clasicos --no-owner clasicos_demo
       PSQL_RESTORE_CMD: psql -h db -q -v ON_ERROR_STOP=1 -U clasicos
       PGPASSWORD: clasicos
+      # The demo runs over plain http (also from phones on the LAN), so the session cookie
+      # can't be marked Secure here. Production keeps the default, true.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -34,6 +37,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # The web app: http://localhost:8080 (nginx serves the app and passes /api/ to the API).
+  # To try it from a phone on the same Wi-Fi: WEB_BIND=0.0.0.0 docker compose up -d web
+  web:
+    build: ./web
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:8080:80"
+    depends_on:
+      - api
 
   # Scheduled jobs (backups, nightly checks). Start with: docker compose --profile worker up -d
   worker:

@@ -5,11 +5,12 @@ variant:location, so a second low-stock event updates the live alert instead of 
 another. Stock alerts clear themselves when stock recovers; any alert ends when the
 owner marks it seen (a seen stock alert is kept, still deduping, until stock recovers).
 """
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import Connection, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
@@ -90,18 +91,26 @@ def evaluate_variant_everywhere(conn: Connection, variant_id) -> None:
 
 
 @router.get("/alerts")
-def list_alerts(status: Literal["open", "seen", "cleared"] | None = "open",
+def list_alerts(status: Literal["open", "seen", "cleared", "any"] | None = Query(
+                    None, description="Default 'open'; with since, default 'any' so the poll also sees alerts that "
+                                      "were seen or cleared"),
                 type: Literal["new_order", "low_stock", "out_of_stock", "system_check"] | None = None,
+                since: datetime | None = Query(None, description="Only alerts changed after this time (the last "
+                                                                  "poll's server_time)"),
                 page: Page = Depends(), user: CurrentUser = Depends(owner_only)):
     q = select(alerts)
-    if status:
+    if since:
+        q = q.where(alerts.c.updated_at > since)
+    status = status or ("any" if since else "open")
+    if status != "any":
         q = q.where(alerts.c.status == status)
     if type:
         q = q.where(alerts.c.alert_type == type)
     with tx() as conn:
         items, nxt = paginate(conn, q, page, {"created_at": alerts.c.created_at, "updated_at": alerts.c.updated_at},
                               "-updated_at", alerts.c.id)
-    return respond({"items": rows(items), "next_cursor": nxt}, user)
+        now = conn.execute(select(func.now())).scalar_one()
+    return respond({"items": rows(items), "next_cursor": nxt, "server_time": now, **page.totals()}, user)
 
 
 @router.post("/alerts/{alert_id}/seen")
