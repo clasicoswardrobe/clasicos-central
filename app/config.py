@@ -1,0 +1,39 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://clasicos:clasicos@127.0.0.1:5442/clasicos"
+    test_database_url: str = "postgresql+psycopg://clasicos:clasicos@127.0.0.1:5442/clasicos_test"
+    data_key: str = ""
+    hash_key: str = ""
+    backup_key: str = ""
+    attachments_dir: str = "./var/attachments"
+    backup_dir: str = "./var/backups"
+    pg_dump_cmd: str = "docker compose exec -T db pg_dump -U clasicos --no-owner clasicos"
+    psql_restore_cmd: str = "docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U clasicos"
+    restore_check_db: str = "clasicos_restore_check"
+
+    owner_username: str = "owner"
+    owner_password: str = ""
+    owner_full_name: str = "Owner"
+    business_name: str = "Clasicos"
+    business_address: str = ""
+    business_state_code: str = "32"  # default state for seeded locations; editable per location
+
+    session_hours: int = 8
+    session_max_hours: int = 24
+    idempotency_hours: int = 24
+    login_max_failures: int = 5
+    login_window_minutes: int = 15
+    attachment_max_bytes: int = 10 * 1024 * 1024
+    db_pool_size: int = 20
+    db_max_overflow: int = 40
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
