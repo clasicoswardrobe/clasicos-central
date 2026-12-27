@@ -1,4 +1,5 @@
 """Run a job once: uv run python -m app.jobs <name>; or the scheduler: uv run python -m app.jobs worker"""
+
 import json
 import logging
 import sys
@@ -8,6 +9,7 @@ from app.jobs import tasks
 JOBS = {
     "balance_check": tasks.balance_check,
     "cost_check": tasks.cost_check,
+    "ledger_check": tasks.ledger_check,
     "session_cleanup": tasks.session_cleanup,
     "ensure_series": tasks.ensure_number_series,
     "backup": tasks.backup,
@@ -23,6 +25,7 @@ def worker() -> None:
     sched.add_job(tasks.backup, "cron", hour=1, minute=30, id="backup")
     sched.add_job(tasks.balance_check, "cron", hour=2, minute=0, id="balance_check")
     sched.add_job(tasks.cost_check, "cron", hour=2, minute=15, id="cost_check")
+    sched.add_job(tasks.ledger_check, "cron", hour=2, minute=30, id="ledger_check")
     sched.add_job(tasks.backup_verify, "cron", hour=3, minute=0, id="backup_verify")
     sched.add_job(tasks.ensure_number_series, "cron", hour=0, minute=5, id="ensure_series")
     sched.add_job(tasks.session_cleanup, "cron", minute=7, id="session_cleanup")
