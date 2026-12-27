@@ -23,7 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP, UUID
 
 metadata = MetaData(
     naming_convention={
@@ -670,6 +670,48 @@ import_jobs = Table(
     Column("result", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     enum_check("type", ["shopify_products"]),
     enum_check("status", ["dry_run", "running", "completed", "failed"]),
+)
+
+# Phase 1b sales ledger (migration 0006, spec 4.1): one row per sold line, from invoices and imports.
+# Rows with source 'invoice' are append-only (trigger); import rows may get their cost set later.
+LEDGER_SOURCES = ["invoice", "import", "history"]
+COGS_BASES = ["fifo_batch", "sku_cost", "unknown"]
+
+sales_ledger = Table(
+    "sales_ledger",
+    metadata,
+    *base_cols(),
+    Column("source", Text, nullable=False),
+    Column("source_ref", Text, nullable=False),
+    Column("invoice_line_id", UUID(as_uuid=True), ForeignKey("invoice_lines.id"), index=True),
+    Column("channel", Text, nullable=False),
+    Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id")),
+    Column("sale_date", Date, nullable=False),
+    Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id")),
+    Column("product_id", UUID(as_uuid=True), ForeignKey("products.id")),
+    Column("category_id", UUID(as_uuid=True), ForeignKey("categories.id")),
+    Column("sku_snapshot", Text),
+    Column("qty", QTY, nullable=False),
+    Column("sale_taxable_paise", BigInteger, nullable=False),
+    Column("cogs_paise", BigInteger, nullable=False, server_default=text("0")),
+    Column("returns_cost_paise", BigInteger, nullable=False, server_default=text("0")),
+    Column("cogs_basis", Text, nullable=False),
+    Column("delivery_state_code", String(2)),
+    Column("delivery_city", Text),
+    Column("return_flag", Boolean, nullable=False, server_default=text("false")),
+    Column("return_reason_code", Text),
+    Column("resellable", Boolean),
+    Column("import_job_id", UUID(as_uuid=True), ForeignKey("import_jobs.id")),
+    Column("external_invoice_no", Text),
+    Column("review_flags", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    UniqueConstraint("source", "source_ref", name="uq_sales_ledger_source_source_ref"),
+    enum_check("source", LEDGER_SOURCES),
+    enum_check("channel", CHANNELS),
+    enum_check("cogs_basis", COGS_BASES),
+    CheckConstraint("source <> 'invoice' OR invoice_line_id IS NOT NULL", name="invoice_line_required"),
+    Index("ix_sales_ledger_channel_sale_date", "channel", "sale_date"),
+    Index("ix_sales_ledger_variant_id_sale_date", "variant_id", "sale_date"),
+    Index("ix_sales_ledger_location_id_sale_date", "location_id", "sale_date"),
 )
 
 idempotency_keys = Table(

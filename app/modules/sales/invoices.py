@@ -25,6 +25,7 @@ from app.core.serialize import respond, rows
 from app.db import tx
 from app.modules import gst_rates
 from app.modules.alerts import raise_alert
+from app.modules.finance import sales_ledger
 from app.modules.sales import pdf
 from app.modules.sales.numbering import next_number
 from app.modules.stock import ledger
@@ -386,6 +387,7 @@ def create_invoice(conn: Connection, user, body: InvoiceIn, key: str) -> dict:
                 )
             )
         total_qty += pl.qty
+    sales_ledger.write_invoice_rows(conn, inv_id, user.id)  # same transaction (1b, spec 4.1)
 
     # 9. new order alert for the owner
     raise_alert(
@@ -782,6 +784,7 @@ def cancel_invoice(invoice_id: UUID, body: CancelIn, user: CurrentUser = Depends
             .where(invoices.c.id == invoice_id)
             .values(status="cancelled", cancelled_at=func.now(), cancel_reason=body.reason, updated_at=func.now())
         )
+        sales_ledger.write_cancel_rows(conn, invoice_id, user.id)  # reversing rows (1b, decision A)
         audit(
             conn,
             user.id,

@@ -26,6 +26,7 @@ from app.core.money import extend, line_tax, prorate
 from app.core.pagination import Page, paginate
 from app.core.serialize import respond, rows
 from app.db import tx
+from app.modules.finance import sales_ledger
 from app.modules.locations import damaged_location
 from app.modules.sales import pdf
 from app.modules.sales.numbering import next_number
@@ -287,6 +288,7 @@ def create_credit_note(conn: Connection, user, invoice_id, body: CreditNoteIn, k
                 **amounts,
             )
         )
+    sales_ledger.write_credit_note_rows(conn, cn_id, user.id)  # same transaction (1b, spec 4.1)
     audit(
         conn,
         user.id,

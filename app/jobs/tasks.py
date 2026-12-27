@@ -34,6 +34,7 @@ COUNT_TABLES = [
     "customers",
     "expenses",
     "number_series",
+    "sales_ledger",
 ]
 
 
@@ -88,6 +89,14 @@ def cost_check() -> dict:
             clear_alert(conn, "system_check", "zero_cost")
             clear_alert(conn, "system_check", "zero_cost:import")
     return {"zero_cost_variants": len(items)}
+
+
+def ledger_check() -> dict:
+    """Sales ledger against invoices, cancellations and credit notes (Phase 1b, spec 9)."""
+    from app.modules.finance import sales_ledger
+
+    with tx() as conn:
+        return sales_ledger.check(conn)
 
 
 def session_cleanup() -> dict:
