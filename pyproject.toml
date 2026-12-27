@@ -39,5 +39,9 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependencies are declared as defaults; these calls are safe there.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header", "fastapi.Body", "fastapi.File", "fastapi.Form", "fastapi.Path"]
+
 [tool.uv]
 package = false

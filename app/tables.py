@@ -3,6 +3,7 @@
 Enums are stored as text with CHECK constraints (easy to extend in later phases).
 Every table has id, created_at, created_by and updated_at.
 """
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -59,22 +60,36 @@ ROLES = ["owner", "staff"]
 LOCATION_TYPES = ["godown", "store", "manufacturer", "marketplace", "damaged"]
 STATUS_ACTIVE = ["active", "archived"]
 MOVEMENT_TYPES = [
-    "opening", "purchase_in", "sale_out", "return_in", "return_damaged",
-    "adjustment", "write_off", "damaged_mark", "cancel_reversal",
+    "opening",
+    "purchase_in",
+    "sale_out",
+    "return_in",
+    "return_damaged",
+    "adjustment",
+    "write_off",
+    "damaged_mark",
+    "cancel_reversal",
 ]
 CHANNELS = ["store", "shopify", "meesho", "amazon", "myntra", "online_other"]
 PAYMENT_TYPES = ["cash", "upi", "card", "cod", "marketplace"]
 PAYMENT_STATUSES = ["paid", "cod_pending", "cod_remitted", "marketplace_settled"]
 CN_REASONS = [
-    "size_issue", "damaged_in_transit", "defective", "colour_mismatch", "not_as_described",
-    "customer_changed_mind", "delivery_failed", "other",
+    "size_issue",
+    "damaged_in_transit",
+    "defective",
+    "colour_mismatch",
+    "not_as_described",
+    "customer_changed_mind",
+    "delivery_failed",
+    "other",
 ]
 COUNT_REASONS = ["damaged", "lost", "miscount", "found", "other"]
 WRITE_OFF_REASONS = ["damaged", "lost", "expired", "other"]
 ALERT_TYPES = ["new_order", "low_stock", "out_of_stock", "system_check"]
 
 users = Table(
-    "users", metadata,
+    "users",
+    metadata,
     *base_cols(with_created_by=False),
     Column("created_by", UUID(as_uuid=True), nullable=True),
     Column("username", String(40), nullable=False, unique=True),
@@ -93,7 +108,8 @@ users = Table(
 )
 
 sessions = Table(
-    "sessions", metadata,
+    "sessions",
+    metadata,
     *base_cols(),
     Column("user_id", UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True),
     Column("token_hash", Text, nullable=False, unique=True),
@@ -104,7 +120,8 @@ sessions = Table(
 )
 
 login_failures = Table(
-    "login_failures", metadata,
+    "login_failures",
+    metadata,
     Column("id", BigInteger, primary_key=True, autoincrement=True),
     Column("username", Text, nullable=False),
     Column("at", TS, nullable=False, server_default=text("now()")),
@@ -112,7 +129,8 @@ login_failures = Table(
 )
 
 locations = Table(
-    "locations", metadata,
+    "locations",
+    metadata,
     *base_cols(),
     Column("code", Text, nullable=False, unique=True),
     Column("name", Text, nullable=False),
@@ -127,7 +145,8 @@ locations = Table(
 )
 
 attachments = Table(
-    "attachments", metadata,
+    "attachments",
+    metadata,
     *base_cols(),
     Column("file_name", Text, nullable=False),
     Column("content_type", Text, nullable=False),
@@ -138,7 +157,8 @@ attachments = Table(
 )
 
 categories = Table(
-    "categories", metadata,
+    "categories",
+    metadata,
     *base_cols(),
     Column("code", Text, nullable=False, unique=True),
     Column("name", Text, nullable=False),
@@ -152,7 +172,8 @@ categories = Table(
 )
 
 products = Table(
-    "products", metadata,
+    "products",
+    metadata,
     *base_cols(),
     Column("category_id", UUID(as_uuid=True), ForeignKey("categories.id"), nullable=False, index=True),
     Column("name", Text, nullable=False),
@@ -167,7 +188,8 @@ products = Table(
 )
 
 variants = Table(
-    "variants", metadata,
+    "variants",
+    metadata,
     *base_cols(),
     Column("product_id", UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True),
     Column("sku", Text, nullable=False, unique=True),
@@ -181,7 +203,8 @@ variants = Table(
 )
 
 price_history = Table(
-    "price_history", metadata,
+    "price_history",
+    metadata,
     *base_cols(),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False, index=True),
     Column("price_paise", BigInteger, nullable=False),
@@ -190,7 +213,8 @@ price_history = Table(
 )
 
 suppliers = Table(
-    "suppliers", metadata,
+    "suppliers",
+    metadata,
     *base_cols(),
     Column("name", Text, nullable=False),
     Column("gstin", String(15)),
@@ -203,7 +227,8 @@ suppliers = Table(
 )
 
 purchases = Table(
-    "purchases", metadata,
+    "purchases",
+    metadata,
     *base_cols(),
     Column("supplier_id", UUID(as_uuid=True), ForeignKey("suppliers.id"), nullable=False),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
@@ -230,7 +255,8 @@ purchases = Table(
 
 # Unfinished purchases kept on the server (migration 0004); recording one deletes it.
 purchase_drafts = Table(
-    "purchase_drafts", metadata,
+    "purchase_drafts",
+    metadata,
     *base_cols(),
     Column("supplier_id", UUID(as_uuid=True), ForeignKey("suppliers.id")),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id")),
@@ -242,7 +268,8 @@ purchase_drafts = Table(
 )
 
 purchase_lines = Table(
-    "purchase_lines", metadata,
+    "purchase_lines",
+    metadata,
     *base_cols(),
     Column("purchase_id", UUID(as_uuid=True), ForeignKey("purchases.id"), nullable=False, index=True),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
@@ -255,7 +282,8 @@ purchase_lines = Table(
 )
 
 batches = Table(
-    "batches", metadata,
+    "batches",
+    metadata,
     *base_cols(),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
@@ -273,7 +301,8 @@ batches = Table(
 )
 
 stock_movements = Table(
-    "stock_movements", metadata,
+    "stock_movements",
+    metadata,
     *base_cols(),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
@@ -295,7 +324,8 @@ stock_movements = Table(
 )
 
 stock_balances = Table(
-    "stock_balances", metadata,
+    "stock_balances",
+    metadata,
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
     Column("qty_on_hand", QTY, nullable=False, server_default=text("0")),
@@ -305,7 +335,8 @@ stock_balances = Table(
 )
 
 number_series = Table(
-    "number_series", metadata,
+    "number_series",
+    metadata,
     Column("series_code", Text, nullable=False),
     Column("financial_year", String(7), nullable=False),
     Column("prefix", Text, nullable=False),
@@ -318,7 +349,8 @@ number_series = Table(
 # Versioned GST rates (e.g. apparel: 5% up to Rs 2,500 a piece, 18% above). A new rate is a new
 # row with a later effective_from; rows are never edited, so old invoices keep the rate they used.
 gst_rate_rules = Table(
-    "gst_rate_rules", metadata,
+    "gst_rate_rules",
+    metadata,
     *base_cols(),
     Column("category_id", UUID(as_uuid=True), ForeignKey("categories.id")),
     Column("hsn_prefix", String(8)),  # 2, 4, 6 or 8 digits; matches product HSN codes that start with it
@@ -335,17 +367,31 @@ gst_rate_rules = Table(
         "(threshold_paise IS NULL AND rate_above IS NULL AND threshold_basis IS NULL"
         " AND threshold_after_discount IS NULL)"
         " OR (threshold_paise > 0 AND rate_above IS NOT NULL AND threshold_basis IS NOT NULL"
-        " AND threshold_after_discount IS NOT NULL)", name="threshold_complete"),
-    CheckConstraint("threshold_basis IS NULL OR threshold_basis IN ('price_incl_gst', 'taxable_value')",
-                    name="threshold_basis_enum"),
-    Index("uq_gst_rate_rules_category_from", "category_id", "effective_from", unique=True,
-          postgresql_where=text("category_id IS NOT NULL")),
-    Index("uq_gst_rate_rules_hsn_from", "hsn_prefix", "effective_from", unique=True,
-          postgresql_where=text("hsn_prefix IS NOT NULL")),
+        " AND threshold_after_discount IS NOT NULL)",
+        name="threshold_complete",
+    ),
+    CheckConstraint(
+        "threshold_basis IS NULL OR threshold_basis IN ('price_incl_gst', 'taxable_value')", name="threshold_basis_enum"
+    ),
+    Index(
+        "uq_gst_rate_rules_category_from",
+        "category_id",
+        "effective_from",
+        unique=True,
+        postgresql_where=text("category_id IS NOT NULL"),
+    ),
+    Index(
+        "uq_gst_rate_rules_hsn_from",
+        "hsn_prefix",
+        "effective_from",
+        unique=True,
+        postgresql_where=text("hsn_prefix IS NOT NULL"),
+    ),
 )
 
 customers = Table(
-    "customers", metadata,
+    "customers",
+    metadata,
     *base_cols(),
     Column("name", Text, nullable=False),
     Column("phone_encrypted", LargeBinary, nullable=False),
@@ -359,7 +405,8 @@ customers = Table(
 )
 
 invoices = Table(
-    "invoices", metadata,
+    "invoices",
+    metadata,
     *base_cols(),
     Column("invoice_number", Text, unique=True),
     Column("financial_year", String(7), nullable=False),
@@ -396,7 +443,8 @@ invoices = Table(
 )
 
 invoice_lines = Table(
-    "invoice_lines", metadata,
+    "invoice_lines",
+    metadata,
     *base_cols(),
     Column("invoice_id", UUID(as_uuid=True), ForeignKey("invoices.id"), nullable=False, index=True),
     Column("line_no", Integer, nullable=False),
@@ -424,7 +472,8 @@ invoice_lines = Table(
 # A line may consume several batches (FIFO split); this keeps each part so that a
 # cancellation or return can restore exactly the batches the sale took from.
 invoice_line_batches = Table(
-    "invoice_line_batches", metadata,
+    "invoice_line_batches",
+    metadata,
     *base_cols(),
     Column("invoice_line_id", UUID(as_uuid=True), ForeignKey("invoice_lines.id"), nullable=False, index=True),
     Column("batch_id", UUID(as_uuid=True), ForeignKey("batches.id"), nullable=False),
@@ -435,7 +484,8 @@ invoice_line_batches = Table(
 )
 
 credit_notes = Table(
-    "credit_notes", metadata,
+    "credit_notes",
+    metadata,
     *base_cols(),
     Column("credit_note_number", Text, nullable=False, unique=True),
     Column("financial_year", String(7), nullable=False),
@@ -454,7 +504,8 @@ credit_notes = Table(
 )
 
 credit_note_lines = Table(
-    "credit_note_lines", metadata,
+    "credit_note_lines",
+    metadata,
     *base_cols(),
     Column("credit_note_id", UUID(as_uuid=True), ForeignKey("credit_notes.id"), nullable=False, index=True),
     Column("invoice_line_id", UUID(as_uuid=True), ForeignKey("invoice_lines.id"), nullable=False, index=True),
@@ -475,7 +526,8 @@ credit_note_lines = Table(
 )
 
 expense_categories = Table(
-    "expense_categories", metadata,
+    "expense_categories",
+    metadata,
     *base_cols(),
     Column("name", Text, nullable=False),
     Column("type", Text, nullable=False),
@@ -492,7 +544,8 @@ expense_categories = Table(
 )
 
 expenses = Table(
-    "expenses", metadata,
+    "expenses",
+    metadata,
     *base_cols(),
     Column("category_id", UUID(as_uuid=True), ForeignKey("expense_categories.id"), nullable=False),
     Column("expense_date", Date, nullable=False),
@@ -512,7 +565,8 @@ expenses = Table(
 )
 
 write_offs = Table(
-    "write_offs", metadata,
+    "write_offs",
+    metadata,
     *base_cols(),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
@@ -531,7 +585,8 @@ write_offs = Table(
 )
 
 counts = Table(
-    "counts", metadata,
+    "counts",
+    metadata,
     *base_cols(),
     Column("location_id", UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False),
     Column("period", String(7), nullable=False),
@@ -544,7 +599,8 @@ counts = Table(
 )
 
 count_lines = Table(
-    "count_lines", metadata,
+    "count_lines",
+    metadata,
     *base_cols(),
     Column("count_id", UUID(as_uuid=True), ForeignKey("counts.id"), nullable=False, index=True),
     Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
@@ -558,7 +614,8 @@ count_lines = Table(
 )
 
 alerts = Table(
-    "alerts", metadata,
+    "alerts",
+    metadata,
     *base_cols(),
     Column("alert_type", Text, nullable=False),
     Column("alert_key", Text, nullable=False),
@@ -574,14 +631,18 @@ alerts = Table(
     enum_check("status", ["open", "seen", "cleared"]),
     # One live (open or seen) alert per type and key (variant+location for stock alerts).
     Index(
-        "uq_alerts_live", "alert_type", "alert_key", unique=True,
+        "uq_alerts_live",
+        "alert_type",
+        "alert_key",
+        unique=True,
         postgresql_where=text("status IN ('open','seen')"),
     ),
     Index("ix_alerts_updated_at", "updated_at"),
 )
 
 audit_events = Table(
-    "audit_events", metadata,
+    "audit_events",
+    metadata,
     Column("id", BigInteger, primary_key=True, autoincrement=True),
     Column("user_id", UUID(as_uuid=True), ForeignKey("users.id")),
     Column("action", Text, nullable=False),
@@ -593,7 +654,8 @@ audit_events = Table(
 )
 
 import_jobs = Table(
-    "import_jobs", metadata,
+    "import_jobs",
+    metadata,
     *base_cols(),
     Column("type", Text, nullable=False),
     Column("status", Text, nullable=False),
@@ -611,7 +673,8 @@ import_jobs = Table(
 )
 
 idempotency_keys = Table(
-    "idempotency_keys", metadata,
+    "idempotency_keys",
+    metadata,
     Column("user_id", UUID(as_uuid=True), ForeignKey("users.id"), nullable=False),
     Column("key", Text, nullable=False),
     Column("endpoint", Text, nullable=False),
@@ -623,7 +686,8 @@ idempotency_keys = Table(
 )
 
 backup_runs = Table(
-    "backup_runs", metadata,
+    "backup_runs",
+    metadata,
     *base_cols(),
     Column("kind", Text, nullable=False),
     Column("status", Text, nullable=False),

@@ -1,4 +1,5 @@
 """Run a job once: uv run python -m app.jobs <name>; or the scheduler: uv run python -m app.jobs worker"""
+
 import json
 import logging
 import sys
