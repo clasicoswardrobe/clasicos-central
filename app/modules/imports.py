@@ -40,6 +40,7 @@ from app.modules import storage
 from app.modules.alerts import raise_alert
 from app.modules.catalogue import create_variant_row
 from app.modules.finance import importing
+from app.modules.finance import parsers as _parsers  # noqa: F401  registers the 1b parsers
 from app.modules.stock import ledger
 from app.tables import (
     IMPORT_STATUSES,
