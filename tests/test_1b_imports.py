@@ -30,7 +30,7 @@ FAIL_KEYS: set[str] = set()  # the dummy parser's write raises on these keys (a 
 # The dummy parser
 
 
-def _parse(rows, options):
+def _parse(conn, rows, options):
     for row, d in rows:
         try:
             if ":" in d["Date"]:

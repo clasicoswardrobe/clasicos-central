@@ -25,7 +25,7 @@ import io
 import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID
@@ -70,15 +70,25 @@ class RowError:
 
 @dataclass(frozen=True)
 class Held:
-    """A row that cannot be written until the owner acts on it (held rows come in increment 3; P13)."""
+    """A row that cannot be written until the owner acts on it. The parser stores it; ``data`` is what it needs to
+    write the row later. Held rows take part in the duplicate check like records."""
 
     row: int
     key: str
     reason: str
     business_date: date | None = None
+    data: dict = field(default_factory=dict)
 
 
-Result = Record | RowError | Held
+@dataclass(frozen=True)
+class Skipped:
+    """A row the parser leaves out on purpose (for example an item not yet shipped). Not an error; not saved."""
+
+    row: int
+    reason: str
+
+
+Result = Record | RowError | Held | Skipped
 
 
 @dataclass(frozen=True)
@@ -87,14 +97,19 @@ class Parser:
     channel: str | None
     keep: tuple[str, ...]  # the only columns kept from the file (P5)
     required: tuple[str, ...]  # columns that must be in the header; each must also be in ``keep``
-    # parse(rows, options): rows are (spreadsheet row number, {column in ``keep``: stripped value})
-    parse: Callable[[Iterable[tuple[int, dict[str, str]]], dict], Iterator[Result]]
-    # existing(conn, keys): {key: id of the import job that wrote it, or None if it came from elsewhere}
+    # parse(conn, rows, options): rows are (spreadsheet row number, {column in ``keep``: stripped value})
+    parse: Callable[[Connection, Iterable[tuple[int, dict[str, str]]], dict], Iterator[Result]]
+    # existing(conn, keys): {key: id of the import job that wrote it (a record or a held row), or None if elsewhere}
     existing: Callable[[Connection, list[str]], dict[str, UUID | None]]
-    # write(conn, records, job): writes one chunk, skipping keys already present; returns rows written
-    write: Callable[[Connection, list[Record], Any], int]
-    # undo(conn, job_id, limit): removes up to ``limit`` rows written by the job; returns {"rows": n, ...totals}
+    # write(conn, items, job): writes one chunk of records and held rows, skipping keys already present;
+    # returns how many it wrote
+    write: Callable[[Connection, list[Record | Held], Any], int]
+    # undo(conn, job_id, limit): removes up to ``limit`` rows written by the job; returns {"rows": n, ...totals}.
+    # It raises a conflict when something else now depends on the job's rows.
     undo: Callable[[Connection, UUID, int], dict[str, int]]
+    # refresh(conn, records): optional; called at commit with records another import already saved, so the parser
+    # can bring their review flags up to date (for example a refund shown in a later export). Returns rows changed.
+    refresh: Callable[[Connection, list[Record]], int] | None = None
 
 
 PARSERS: dict[str, Parser] = {}
@@ -242,26 +257,40 @@ def _read_clean(cleaned: bytes) -> tuple[list[tuple[int, dict[str, str]]], list[
 
 @dataclass
 class Analysis:
-    new: list[Record]  # rows to write
-    mine: int  # rows this job wrote already (an interrupted commit, P2)
-    duplicate: int  # rows already in the database from elsewhere (P3, guard 3)
-    held: int
+    new: list[Record | Held]  # rows to write
+    mine_ok: int  # records this job wrote already (an interrupted commit, P2)
+    mine_held: int  # held rows this job wrote already
+    duplicates: list[Record]  # records already in the database from elsewhere (P3, guard 3)
+    duplicate_held: int
     errors: list[RowError]
-    skipped: int
+    blank: int
+    skipped: dict[str, int]  # reason -> rows the parser left out
     period: tuple[date | None, date | None]
 
     @property
+    def ok(self) -> int:
+        return sum(isinstance(r, Record) for r in self.new) + self.mine_ok
+
+    @property
+    def held(self) -> int:
+        return sum(isinstance(r, Held) for r in self.new) + self.mine_held
+
+    @property
+    def duplicate(self) -> int:
+        return len(self.duplicates) + self.duplicate_held
+
+    @property
     def total(self) -> int:
-        return len(self.new) + self.mine + self.duplicate + self.held + len(self.errors)
+        return self.ok + self.held + self.duplicate + len(self.errors) + sum(self.skipped.values())
 
     def counts(self) -> dict:
         return {
             "rows_total": self.total,
-            "rows_ok": len(self.new) + self.mine,
+            "rows_ok": self.ok,
             "rows_failed": len(self.errors),
             "rows_duplicate": self.duplicate,
             "rows_held": self.held,
-            "rows_skipped": self.skipped,
+            "rows_skipped": self.blank + sum(self.skipped.values()),
             "period_start": self.period[0],
             "period_end": self.period[1],
             "error_report": jsonable([_error_out(e) for e in sorted(self.errors, key=lambda e: e.row)]),
@@ -276,13 +305,16 @@ def analyse(
     conn: Connection, parser: Parser, cleaned: bytes, skipped: int, options: dict, job_id: UUID | None = None
 ) -> Analysis:
     good, errors = _read_clean(cleaned)
-    records: list[Record] = []
-    held = 0
+    items: list[Record | Held] = []
+    skipped_by: dict[str, int] = {}
     first_row: dict[str, int] = {}
     dates: list[date] = []
-    for res in parser.parse(good, options):
+    for res in parser.parse(conn, good, options):
         if isinstance(res, RowError):
             errors.append(res)
+            continue
+        if isinstance(res, Skipped):
+            skipped_by[res.reason] = skipped_by.get(res.reason, 0) + 1
             continue
         if res.key in first_row:
             errors.append(
@@ -292,25 +324,27 @@ def analyse(
         first_row[res.key] = res.row
         if res.business_date is not None:
             dates.append(res.business_date)
-        if isinstance(res, Held):
-            held += 1
-        else:
-            records.append(res)
+        items.append(res)
 
     found: dict[str, UUID | None] = {}
-    keys = [r.key for r in records]
+    keys = [r.key for r in items]
     for i in range(0, len(keys), CHUNK_ROWS):
         found.update(parser.existing(conn, keys[i : i + CHUNK_ROWS]))
-    new, mine, duplicate = [], 0, 0
-    for r in records:
+    a = Analysis([], 0, 0, [], 0, errors, skipped, skipped_by, (min(dates), max(dates)) if dates else (None, None))
+    for r in items:
+        held = isinstance(r, Held)
         if r.key not in found:
-            new.append(r)
+            a.new.append(r)
         elif job_id is not None and found[r.key] == job_id:
-            mine += 1
+            if held:
+                a.mine_held += 1
+            else:
+                a.mine_ok += 1
+        elif held:
+            a.duplicate_held += 1
         else:
-            duplicate += 1
-    period = (min(dates), max(dates)) if dates else (None, None)
-    return Analysis(new, mine, duplicate, held, errors, skipped, period)
+            a.duplicates.append(r)
+    return a
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -370,7 +404,7 @@ def create_job(conn: Connection, user, import_type: str, data: bytes, file_name:
             source_sha256=sha,
             delete_after=_delete_after(today_ist(), s.import_retention_years),
             created_by=user.id,
-            summary={"rows_to_write": len(a.new)},
+            summary={"rows_to_write": len(a.new), "skipped": a.skipped, "blank_rows": skipped},
             **a.counts(),
         )
         .returning(import_jobs)
@@ -444,7 +478,8 @@ def commit(user, job_id: UUID, accept_failed: bool, key: str):
             parser = get_parser(job.type)
             _same_file_done(conn, job.type, job.source_sha256, other_than=job.id)
             _, cleaned = storage.load(conn, job.file_attachment_id)
-            a = analyse(conn, parser, cleaned, job.rows_skipped, job.options, job.id)
+            blank = job.summary.get("blank_rows", job.rows_skipped)
+            a = analyse(conn, parser, cleaned, blank, job.options, job.id)
             if a.errors and not accept_failed:
                 raise conflict(
                     "The import has failed rows. Fix the file, or commit with accept_failed_rows=true "
@@ -457,7 +492,7 @@ def commit(user, job_id: UUID, accept_failed: bool, key: str):
                 .values(status="running", updated_at=func.now(), **a.counts())
             )
 
-        written, raced = 0, 0
+        written, raced, ok_written = 0, 0, 0
         chunks = [a.new[i : i + CHUNK_ROWS] for i in range(0, len(a.new), CHUNK_ROWS)]
         for n_chunk, chunk in enumerate(chunks, start=1):
             try:
@@ -478,7 +513,7 @@ def commit(user, job_id: UUID, accept_failed: bool, key: str):
                         .where(import_jobs.c.id == job_id)
                         .values(
                             status="failed",
-                            rows_ok=a.mine + written,
+                            rows_ok=a.mine_ok + ok_written,
                             updated_at=func.now(),
                             summary={
                                 **job.summary,
@@ -499,21 +534,30 @@ def commit(user, job_id: UUID, accept_failed: bool, key: str):
                 raise conflict(
                     f"The import stopped at chunk {n_chunk} of {len(chunks)}. The rows saved before it "
                     "are kept. Commit again to carry on, or undo the import to remove them.",
-                    {"import_id": str(job_id), "rows_written": a.mine + written, "reason": reason},
+                    {"import_id": str(job_id), "rows_written": a.mine_ok + a.mine_held + written, "reason": reason},
                 ) from e
             written += n
             raced += len(chunk) - n
+            ok_written += sum(isinstance(r, Record) for r in chunk) - (len(chunk) - n)
+
+        refreshed = 0
+        if parser.refresh is not None:
+            for i in range(0, len(a.duplicates), CHUNK_ROWS):
+                with tx() as conn:
+                    refreshed += parser.refresh(conn, a.duplicates[i : i + CHUNK_ROWS])
 
         with tx() as conn:
             job = _locked_job(conn, job_id)
             summary = {k: v for k, v in job.summary.items() if k not in ("stopped_at_chunk", "last_error")}
-            summary["rows_written"] = a.mine + written
+            summary["rows_written"] = a.mine_ok + a.mine_held + written
+            summary["rows_refreshed"] = refreshed
             out = conn.execute(
                 update(import_jobs)
                 .where(import_jobs.c.id == job_id)
                 .values(
                     status="completed",
-                    rows_ok=a.mine + written,
+                    rows_ok=a.ok - raced,
+                    rows_held=a.held,
                     rows_duplicate=a.duplicate + raced,
                     summary=summary,
                     updated_at=func.now(),
@@ -526,7 +570,7 @@ def commit(user, job_id: UUID, accept_failed: bool, key: str):
                 "import.committed",
                 "import_job",
                 job_id,
-                {"type": job.type, "rows_written": a.mine + written, "rows_duplicate": a.duplicate + raced},
+                {"type": job.type, "rows_written": summary["rows_written"], "rows_duplicate": a.duplicate + raced},
             )
             body = jsonable(job_out(out))
             _remember(conn, user, key, endpoint, payload, body)

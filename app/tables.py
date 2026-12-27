@@ -694,7 +694,7 @@ import_jobs = Table(
 
 # Phase 1b sales ledger (migration 0006, spec 4.1): one row per sold line, from invoices and imports.
 # Rows with source 'invoice' are append-only (trigger); import rows may get their cost set later.
-LEDGER_SOURCES = ["invoice", "import", "history"]
+LEDGER_SOURCES = ["invoice", "import", "history", "return"]
 COGS_BASES = ["fifo_batch", "sku_cost", "unknown"]
 
 sales_ledger = Table(
@@ -724,14 +724,54 @@ sales_ledger = Table(
     Column("import_job_id", UUID(as_uuid=True), ForeignKey("import_jobs.id"), index=True),
     Column("external_invoice_no", Text),
     Column("review_flags", ARRAY(Text), nullable=False, server_default=text("'{}'")),
+    # Phase 1b increment 3 (migration 0008)
+    Column("order_date", Date),
+    Column("reverses_id", UUID(as_uuid=True), ForeignKey("sales_ledger.id"), index=True),
     UniqueConstraint("source", "source_ref", name="uq_sales_ledger_source_source_ref"),
     enum_check("source", LEDGER_SOURCES),
     enum_check("channel", CHANNELS),
     enum_check("cogs_basis", COGS_BASES),
     CheckConstraint("source <> 'invoice' OR invoice_line_id IS NOT NULL", name="invoice_line_required"),
+    CheckConstraint("(source = 'return') = (reverses_id IS NOT NULL)", name="return_links_a_row"),
     Index("ix_sales_ledger_channel_sale_date", "channel", "sale_date"),
     Index("ix_sales_ledger_variant_id_sale_date", "variant_id", "sale_date"),
     Index("ix_sales_ledger_location_id_sale_date", "location_id", "sale_date"),
+)
+
+# Phase 1b increment 3 (migration 0008): Shopify item name -> variant, set once by the owner (decision 38).
+shopify_line_map = Table(
+    "shopify_line_map",
+    metadata,
+    *base_cols(),
+    Column("line_name", Text, nullable=False),
+    Column("name_key", Text, nullable=False, unique=True),
+    Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
+)
+
+HELD_REASONS = ["unmapped", "unknown_sku", "shipping_charged"]
+
+# Import rows waiting for the owner. ``data`` holds only the parsed figures needed to write the row later.
+held_rows = Table(
+    "held_rows",
+    metadata,
+    *base_cols(),
+    Column("import_job_id", UUID(as_uuid=True), ForeignKey("import_jobs.id"), nullable=False, index=True),
+    Column("type", Text, nullable=False),
+    Column("row_key", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("line_name", Text),
+    Column("sku", Text),
+    Column("business_date", Date),
+    Column("data", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("status", Text, nullable=False, server_default=text("'held'")),
+    Column("released_at", TS),
+    Column("released_by", UUID(as_uuid=True), ForeignKey("users.id")),
+    Column("ledger_row_id", UUID(as_uuid=True), ForeignKey("sales_ledger.id")),
+    UniqueConstraint("type", "row_key", name="uq_held_rows_type_row_key"),
+    enum_check("type", ["shopify_orders"]),
+    enum_check("reason", HELD_REASONS),
+    enum_check("status", ["held", "released"]),
+    Index("ix_held_rows_status_line_name", "status", "line_name"),
 )
 
 idempotency_keys = Table(

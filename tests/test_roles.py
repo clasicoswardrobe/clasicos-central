@@ -73,6 +73,11 @@ OWNER_ONLY = {
     ("GET", "/imports"),
     ("GET", "/imports/{job_id}/errors"),
     ("POST", "/imports/{job_id}/cancel"),
+    # Phase 1b, increment 3
+    ("GET", "/held-rows"),
+    ("POST", "/held-rows/{held_id}/map"),
+    ("GET", "/sales-ledger"),
+    ("POST", "/sales-ledger/{row_id}/returns"),
     ("GET", "/exports/invoices"),
     ("GET", "/exports/credit-notes"),
     ("GET", "/admin/backups"),
