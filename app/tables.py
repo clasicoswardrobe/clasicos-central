@@ -653,6 +653,10 @@ audit_events = Table(
     Index("ix_audit_events_at", "at"),
 )
 
+# The Shopify products import (Phase 1a) and the five Phase 1b imports (design note P1).
+IMPORT_TYPES = ["shopify_products", "shopify_orders", "razorpay", "meta_ads", "daily_totals", "sales_history"]
+IMPORT_STATUSES = ["dry_run", "running", "completed", "failed", "cancelled"]
+
 import_jobs = Table(
     "import_jobs",
     metadata,
@@ -668,8 +672,24 @@ import_jobs = Table(
     Column("rows_skipped", Integer, nullable=False, server_default=text("0")),
     Column("error_report", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("result", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
-    enum_check("type", ["shopify_products"]),
-    enum_check("status", ["dry_run", "running", "completed", "failed"]),
+    # Phase 1b (migration 0007, design note P1 to P13)
+    Column("channel", Text),
+    Column("period_start", Date),
+    Column("period_end", Date),
+    Column("rows_duplicate", Integer, nullable=False, server_default=text("0")),
+    Column("rows_held", Integer, nullable=False, server_default=text("0")),
+    Column("summary", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    Column("chunks_committed", Integer, nullable=False, server_default=text("0")),
+    Column("source_sha256", String(64)),
+    Column("delete_after", Date),
+    Column("cancel_reason", Text),
+    Column("cancelled_at", TS),
+    Column("cancelled_by", UUID(as_uuid=True), ForeignKey("users.id")),
+    enum_check("type", IMPORT_TYPES),
+    enum_check("status", IMPORT_STATUSES),
+    enum_check("channel", CHANNELS),
+    Index("ix_import_jobs_type_source_sha256", "type", "source_sha256"),
+    Index("ix_import_jobs_created_at", "created_at"),
 )
 
 # Phase 1b sales ledger (migration 0006, spec 4.1): one row per sold line, from invoices and imports.
@@ -701,7 +721,7 @@ sales_ledger = Table(
     Column("return_flag", Boolean, nullable=False, server_default=text("false")),
     Column("return_reason_code", Text),
     Column("resellable", Boolean),
-    Column("import_job_id", UUID(as_uuid=True), ForeignKey("import_jobs.id")),
+    Column("import_job_id", UUID(as_uuid=True), ForeignKey("import_jobs.id"), index=True),
     Column("external_invoice_no", Text),
     Column("review_flags", ARRAY(Text), nullable=False, server_default=text("'{}'")),
     UniqueConstraint("source", "source_ref", name="uq_sales_ledger_source_source_ref"),
