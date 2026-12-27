@@ -1,10 +1,17 @@
-"""One-time Shopify product import (spec 9.6, rule 5.4).
+"""Imports: the one-time Shopify product import (spec 9.6, rule 5.4) and the Phase 1b imports (spec 4.2).
+
+The Phase 1b imports run through app/modules/finance/importing.py. GET /imports/{id} serves every type;
+POST /imports/{id}/commit hands each job to its own flow by type.
+
+Shopify product import:
 
 Flow: upload (dry run by default) -> read the error report -> commit. Commit re-reads the
 stored file and re-checks against the database, so it is safe if anything changed since
 the dry run. SKUs that already exist are skipped, never updated.
 """
+
 import csv
+import hashlib
 import io
 import json
 import os
@@ -13,24 +20,36 @@ import zipfile
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
 from html import unescape
-from typing import Any
+from typing import Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy import Connection, func, insert, select, update
 
 from app.auth.deps import CurrentUser, owner_only
+from app.config import get_settings
+from app.core import idempotency
 from app.core.audit import audit
 from app.core.errors import conflict, not_found, validation
-from app.core.serialize import jsonable, respond
+from app.core.pagination import Page, paginate
+from app.core.serialize import jsonable, respond, rows
 from app.db import tx
 from app.modules import storage
 from app.modules.alerts import raise_alert
 from app.modules.catalogue import create_variant_row
+from app.modules.finance import importing
 from app.modules.stock import ledger
-from app.tables import categories, import_jobs, locations, price_history, products, variants
+from app.tables import (
+    IMPORT_STATUSES,
+    IMPORT_TYPES,
+    categories,
+    import_jobs,
+    locations,
+    products,
+    variants,
+)
 
 router = APIRouter(tags=["imports"])
 
@@ -48,8 +67,14 @@ METAFIELD_TARGETS = {
     "neckline": ("field", "neck"),
     "sleeve-length-type": ("axis", "sleeve_length"),
 }
-SYNONYMS = {"color": "colour", "colors": "colour", "colours": "colour", "sleeve": "sleeve_length",
-            "sleeves": "sleeve_length", "sizes": "size"}
+SYNONYMS = {
+    "color": "colour",
+    "colors": "colour",
+    "colours": "colour",
+    "sleeve": "sleeve_length",
+    "sleeves": "sleeve_length",
+    "sizes": "size",
+}
 
 
 def _norm(name: str) -> str:
@@ -78,7 +103,7 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise validation("The CSV must be UTF-8.", "file")
+        raise validation("The CSV must be UTF-8.", "file") from None
     reader = csv.DictReader(io.StringIO(text))
     headers = set(reader.fieldnames or [])
     for need in ("Handle", "Variant SKU", "Variant Price"):
@@ -95,14 +120,22 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
         if code not in cats:
             raise validation(f"Category '{code}' does not exist.", "type_map")
     existing = set(conn.execute(select(variants.c.sku)).scalars())
-    existing_products = dict(conn.execute(select(products.c.shopify_product_id, products.c.id)
-                                          .where(products.c.shopify_product_id.is_not(None))).all())
+    existing_products = dict(
+        conn.execute(
+            select(products.c.shopify_product_id, products.c.id).where(products.c.shopify_product_id.is_not(None))
+        ).all()
+    )
     generate = bool(options.get("generate_skus"))
     # SKU codes already given to imported products, so a later import keeps them stable.
     assigned: dict[str, str] = {
-        h: c for h, c in conn.execute(
-            select(products.c.shopify_product_id, products.c.attributes["shopify"]["sku_code"].astext)
-            .where(products.c.shopify_product_id.is_not(None))).all() if c}
+        h: c
+        for h, c in conn.execute(
+            select(products.c.shopify_product_id, products.c.attributes["shopify"]["sku_code"].astext).where(
+                products.c.shopify_product_id.is_not(None)
+            )
+        ).all()
+        if c
+    }
     taken = set(assigned.values())
     meta_cols = {h: m.group("key") for h in headers if (m := META_RE.match(h))}
 
@@ -116,13 +149,14 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
             n += 1
             code = f"{base}-{chr(ord('A') + n)}"
         if code != base:
-            warnings.append(f"{g['handle']}: product code {base} is already used by another product; "
-                            f"its SKUs use {code}.")
+            warnings.append(
+                f"{g['handle']}: product code {base} is already used by another product; its SKUs use {code}."
+            )
         taken.add(code)
         assigned[g["handle"]] = code
         return code
 
-    groups: "OrderedDict[str, dict]" = OrderedDict()
+    groups: OrderedDict[str, dict] = OrderedDict()
     errors, skipped, generated = [], [], []
     rows_total = 0
     seen_skus: dict[str, int] = {}
@@ -133,15 +167,27 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
         g = groups.get(handle)
         if g is None:
             g = groups[handle] = {
-                "handle": handle, "title": (row.get("Title") or "").strip(),
-                "description": _strip_html(row.get("Body (HTML)") or ""), "type": (row.get("Type") or "").strip(),
+                "handle": handle,
+                "title": (row.get("Title") or "").strip(),
+                "description": _strip_html(row.get("Body (HTML)") or ""),
+                "type": (row.get("Type") or "").strip(),
                 "option_names": [(row.get(f"Option{i} Name") or "").strip() for i in (1, 2, 3)],
-                "extra": {k: (row.get(c) or "").strip() for k, c in
-                          (("vendor", "Vendor"), ("tags", "Tags"), ("published", "Published"),
-                           ("status", "Status"), ("product_category", "Product Category"))},
-                "metafields": {key: (row.get(h) or "").strip() for h, key in meta_cols.items()
-                               if (row.get(h) or "").strip()},
-                "images": [], "variants": [], "existing_product_id": existing_products.get(handle),
+                "extra": {
+                    k: (row.get(c) or "").strip()
+                    for k, c in (
+                        ("vendor", "Vendor"),
+                        ("tags", "Tags"),
+                        ("published", "Published"),
+                        ("status", "Status"),
+                        ("product_category", "Product Category"),
+                    )
+                },
+                "metafields": {
+                    key: (row.get(h) or "").strip() for h, key in meta_cols.items() if (row.get(h) or "").strip()
+                },
+                "images": [],
+                "variants": [],
+                "existing_product_id": existing_products.get(handle),
                 "sku_code": None,
             }
         img = (row.get("Image Src") or "").strip()
@@ -166,8 +212,13 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
             sku_generated = True
         ref = {"row": line_no, "handle": handle, "sku": sku or None}
         if not sku:
-            errors.append({**ref, "reason": "Variant SKU is missing (upload with generate_skus=true to create "
-                                            "SKUs from the product code)."})
+            errors.append(
+                {
+                    **ref,
+                    "reason": "Variant SKU is missing (upload with generate_skus=true to create "
+                    "SKUs from the product code).",
+                }
+            )
             continue
         if sku in seen_skus:
             errors.append({**ref, "reason": f"SKU repeats row {seen_skus[sku]} in this file."})
@@ -199,10 +250,20 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
                 warnings.append(f"Row {line_no} ({sku}): Cost per item '{cost_raw}' is not a number; cost left at 0.")
         if sku_generated:
             generated.append(ref)
-        g["variants"].append({**ref, "price_paise": price, "qty": qty, "cost_paise": cost, "attributes": attrs,
-                              "sku_generated": sku_generated,
-                              "extra": {"grams": (row.get("Variant Grams") or "").strip(),
-                                        "compare_at_price": (row.get("Variant Compare At Price") or "").strip()}})
+        g["variants"].append(
+            {
+                **ref,
+                "price_paise": price,
+                "qty": qty,
+                "cost_paise": cost,
+                "attributes": attrs,
+                "sku_generated": sku_generated,
+                "extra": {
+                    "grams": (row.get("Variant Grams") or "").strip(),
+                    "compare_at_price": (row.get("Variant Compare At Price") or "").strip(),
+                },
+            }
+        )
 
     # Resolve categories per product; a product with no category fails all its rows.
     plan = []
@@ -210,14 +271,21 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
         code = type_map.get(g["type"].lower()) or default_cat
         if not code:
             for vr in g["variants"]:
-                errors.append({"row": vr["row"], "handle": g["handle"], "sku": vr["sku"],
-                               "reason": f"Type '{g['type'] or '(blank)'}' is not mapped to a category."})
+                errors.append(
+                    {
+                        "row": vr["row"],
+                        "handle": g["handle"],
+                        "sku": vr["sku"],
+                        "reason": f"Type '{g['type'] or '(blank)'}' is not mapped to a category.",
+                    }
+                )
             continue
         cat = cats[code]
         if not g["title"] and not g["existing_product_id"]:
             for vr in g["variants"]:
-                errors.append({"row": vr["row"], "handle": g["handle"], "sku": vr["sku"],
-                               "reason": "The product has no Title."})
+                errors.append(
+                    {"row": vr["row"], "handle": g["handle"], "sku": vr["sku"], "reason": "The product has no Title."}
+                )
             continue
         # Shopify product fields (metafields) fill category fields, and variant axes that are not options.
         text_fields = {d["key"] for d in cat["field_definitions"] if d["type"] == "text"}
@@ -231,14 +299,24 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
                     vr["attributes"].setdefault(target, val)
         unmapped = {k for vr in g["variants"] for k in vr["attributes"] if k not in cat["variant_axes"]}
         if unmapped:
-            warnings.append(f"{g['handle']}: options {sorted(unmapped)} are not axes of category '{code}'; kept as text.")
+            warnings.append(
+                f"{g['handle']}: options {sorted(unmapped)} are not axes of category '{code}'; kept as text."
+            )
         if g["variants"]:
             plan.append({**g, "category_code": code, "fields": fields})
     errors.sort(key=lambda e: e["row"])
     rows_ok = sum(len(p["variants"]) for p in plan)
-    return {"plan": plan, "errors": errors, "skipped": skipped, "warnings": warnings, "generated_skus": generated,
-            "rows_total": rows_total,
-            "rows_ok": rows_ok, "rows_failed": len(errors), "rows_skipped": len(skipped)}
+    return {
+        "plan": plan,
+        "errors": errors,
+        "skipped": skipped,
+        "warnings": warnings,
+        "generated_skus": generated,
+        "rows_total": rows_total,
+        "rows_ok": rows_ok,
+        "rows_failed": len(errors),
+        "rows_skipped": len(skipped),
+    }
 
 
 def _zip_images(blob: bytes | None) -> dict[str, bytes]:
@@ -248,7 +326,7 @@ def _zip_images(blob: bytes | None) -> dict[str, bytes]:
     try:
         zf = zipfile.ZipFile(io.BytesIO(blob))
     except zipfile.BadZipFile:
-        raise validation("The images file is not a valid zip.", "images")
+        raise validation("The images file is not a valid zip.", "images") from None
     total = 0
     for info in zf.infolist():
         name = os.path.basename(info.filename)
@@ -276,15 +354,28 @@ def commit_plan(conn: Connection, user, job_id, result: dict, images: dict[str, 
         if p["existing_product_id"]:
             pid = UUID(str(p["existing_product_id"]))
         else:
-            pid = conn.execute(insert(products).values(
-                category_id=cat["id"], name=p["title"], description=p["description"] or None,
-                hsn_code=cat["hsn_default"], gst_rate=cat["gst_rate_default"],
-                attributes={**p.get("fields", {}), "shopify": {
-                    **p["extra"], "type": p["type"], "metafields": p.get("metafields", {}),
-                    **({"sku_code": p["sku_code"]} if p.get("sku_code") else {})}},
-                shopify_product_id=p["handle"],
-                created_by=user.id,
-            ).returning(products.c.id)).scalar_one()
+            pid = conn.execute(
+                insert(products)
+                .values(
+                    category_id=cat["id"],
+                    name=p["title"],
+                    description=p["description"] or None,
+                    hsn_code=cat["hsn_default"],
+                    gst_rate=cat["gst_rate_default"],
+                    attributes={
+                        **p.get("fields", {}),
+                        "shopify": {
+                            **p["extra"],
+                            "type": p["type"],
+                            "metafields": p.get("metafields", {}),
+                            **({"sku_code": p["sku_code"]} if p.get("sku_code") else {}),
+                        },
+                    },
+                    shopify_product_id=p["handle"],
+                    created_by=user.id,
+                )
+                .returning(products.c.id)
+            ).scalar_one()
             created_products += 1
         product = {"id": pid}
         # Photos: match by the file name in Image Src, or a file named after the handle or a SKU.
@@ -293,8 +384,15 @@ def commit_plan(conn: Connection, user, job_id, result: dict, images: dict[str, 
         for name, data in images.items():
             stem = os.path.splitext(name)[0]
             if name in wanted or stem == p["handle"].lower() or stem in {v["sku"].lower() for v in p["variants"]}:
-                att = storage.save(conn, user.id, data, name, "image/jpeg", "product_image",
-                                   allowed={"image/jpeg", "image/png", "image/webp"})
+                att = storage.save(
+                    conn,
+                    user.id,
+                    data,
+                    name,
+                    "image/jpeg",
+                    "product_image",
+                    allowed={"image/jpeg", "image/png", "image/webp"},
+                )
                 imgs.append({"attachment_id": str(att["id"]), "file_name": name})
         if imgs:
             conn.execute(update(products).where(products.c.id == pid).values(images=imgs))
@@ -303,18 +401,37 @@ def commit_plan(conn: Connection, user, job_id, result: dict, images: dict[str, 
             vid = create_variant_row(conn, user.id, product, cat, vr["sku"], attrs, vr["price_paise"], lenient=True)
             created_variants += 1
             if vr["qty"] > 0:
-                cost = vr.get("cost_paise") or 0   # Shopify 'Cost per item' when filled in (rule 5.4)
-                ledger.receive(conn, user.id, vid, godown.id, Decimal(vr["qty"]), cost, "opening", "opening",
-                               "import", job_id, "Shopify import opening stock")
+                cost = vr.get("cost_paise") or 0  # Shopify 'Cost per item' when filled in (rule 5.4)
+                ledger.receive(
+                    conn,
+                    user.id,
+                    vid,
+                    godown.id,
+                    Decimal(vr["qty"]),
+                    cost,
+                    "opening",
+                    "opening",
+                    "import",
+                    job_id,
+                    "Shopify import opening stock",
+                )
                 opening_lines += 1
                 if cost == 0:
                     zero_cost.append({"variant_id": str(vid), "sku": vr["sku"], "qty": vr["qty"]})
     if zero_cost:
-        raise_alert(conn, "system_check", "zero_cost:import",
-                    f"{len(zero_cost)} imported variant(s) have opening stock with cost 0. Enter their cost.",
-                    {"items": zero_cost[:500], "count": len(zero_cost)})
-    return {"products_created": created_products, "variants_created": created_variants,
-            "opening_stock_lines": opening_lines, "opening_lines_without_cost": len(zero_cost)}
+        raise_alert(
+            conn,
+            "system_check",
+            "zero_cost:import",
+            f"{len(zero_cost)} imported variant(s) have opening stock with cost 0. Enter their cost.",
+            {"items": zero_cost[:500], "count": len(zero_cost)},
+        )
+    return {
+        "products_created": created_products,
+        "variants_created": created_variants,
+        "opening_stock_lines": opening_lines,
+        "opening_lines_without_cost": len(zero_cost),
+    }
 
 
 def _job_out(r) -> dict:
@@ -333,31 +450,53 @@ def _run_commit(user, job_id, accept_failed: bool) -> dict:
         zip_bytes = storage.load(conn, job.images_attachment_id)[1] if job.images_attachment_id else None
         result = analyse(conn, csv_bytes, job.options)
         if result["rows_failed"] and not accept_failed:
-            raise conflict("The import has failed rows. Fix the file, or commit with accept_failed_rows=true "
-                           "to skip them.", {"rows_failed": result["rows_failed"]})
+            raise conflict(
+                "The import has failed rows. Fix the file, or commit with accept_failed_rows=true to skip them.",
+                {"rows_failed": result["rows_failed"]},
+            )
         summary = commit_plan(conn, user, job_id, result, _zip_images(zip_bytes))
-        r = conn.execute(update(import_jobs).where(import_jobs.c.id == job_id).values(
-            status="completed", rows_total=result["rows_total"], rows_ok=result["rows_ok"],
-            rows_failed=result["rows_failed"], rows_skipped=result["rows_skipped"],
-            error_report=jsonable(result["errors"]),
-            result=jsonable({**summary, "skipped": result["skipped"], "warnings": result["warnings"],
-                             "generated_skus": result["generated_skus"]}),
-            updated_at=func.now()).returning(import_jobs)).first()
+        r = conn.execute(
+            update(import_jobs)
+            .where(import_jobs.c.id == job_id)
+            .values(
+                status="completed",
+                rows_total=result["rows_total"],
+                rows_ok=result["rows_ok"],
+                rows_failed=result["rows_failed"],
+                rows_skipped=result["rows_skipped"],
+                error_report=jsonable(result["errors"]),
+                result=jsonable(
+                    {
+                        **summary,
+                        "skipped": result["skipped"],
+                        "warnings": result["warnings"],
+                        "generated_skus": result["generated_skus"],
+                    }
+                ),
+                updated_at=func.now(),
+            )
+            .returning(import_jobs)
+        ).first()
         audit(conn, user.id, "import.committed", "import_job", job_id, summary)
     return _job_out(r)
 
 
 @router.post("/imports/shopify-products", status_code=201)
-def upload_shopify(file: UploadFile = File(...), images: UploadFile | None = File(None),
-                   dry_run: bool = Form(True), type_map: str = Form("{}"), default_category: str | None = Form(None),
-                   generate_skus: bool = Form(False),
-                   user: CurrentUser = Depends(owner_only)):
+def upload_shopify(
+    file: UploadFile = File(...),
+    images: UploadFile | None = File(None),
+    dry_run: bool = Form(True),
+    type_map: str = Form("{}"),
+    default_category: str | None = Form(None),
+    generate_skus: bool = Form(False),
+    user: CurrentUser = Depends(owner_only),
+):
     try:
         tmap = json.loads(type_map or "{}")
         if not isinstance(tmap, dict):
             raise ValueError
     except ValueError:
-        raise validation("type_map must be a JSON object of Shopify Type to category code.", "type_map")
+        raise validation("type_map must be a JSON object of Shopify Type to category code.", "type_map") from None
     csv_bytes = file.file.read(MAX_CSV + 1)
     if len(csv_bytes) > MAX_CSV:
         raise validation("The CSV is larger than 20 MB.", "file")
@@ -369,18 +508,48 @@ def upload_shopify(file: UploadFile = File(...), images: UploadFile | None = Fil
         result = analyse(conn, csv_bytes, options)
         if zip_bytes:
             _zip_images(zip_bytes)  # validate early
-        f_att = storage.save(conn, user.id, csv_bytes, file.filename or "products.csv", "text/csv", "import",
-                             max_bytes=MAX_CSV)
-        z_att = storage.save(conn, user.id, zip_bytes, images.filename or "images.zip", "application/zip", "import",
-                             allowed={"application/zip"}, max_bytes=MAX_ZIP) if zip_bytes else None
-        job = conn.execute(insert(import_jobs).values(
-            type="shopify_products", status="dry_run", file_attachment_id=f_att["id"],
-            images_attachment_id=z_att["id"] if z_att else None, options=options,
-            rows_total=result["rows_total"], rows_ok=result["rows_ok"], rows_failed=result["rows_failed"],
-            rows_skipped=result["rows_skipped"], error_report=jsonable(result["errors"]),
-            result=jsonable({"skipped": result["skipped"], "warnings": result["warnings"],
-                             "generated_skus": result["generated_skus"], "products": len(result["plan"])}),
-            created_by=user.id).returning(import_jobs)).first()
+        f_att = storage.save(
+            conn, user.id, csv_bytes, file.filename or "products.csv", "text/csv", "import", max_bytes=MAX_CSV
+        )
+        z_att = (
+            storage.save(
+                conn,
+                user.id,
+                zip_bytes,
+                images.filename or "images.zip",
+                "application/zip",
+                "import",
+                allowed={"application/zip"},
+                max_bytes=MAX_ZIP,
+            )
+            if zip_bytes
+            else None
+        )
+        job = conn.execute(
+            insert(import_jobs)
+            .values(
+                type="shopify_products",
+                status="dry_run",
+                file_attachment_id=f_att["id"],
+                images_attachment_id=z_att["id"] if z_att else None,
+                options=options,
+                rows_total=result["rows_total"],
+                rows_ok=result["rows_ok"],
+                rows_failed=result["rows_failed"],
+                rows_skipped=result["rows_skipped"],
+                error_report=jsonable(result["errors"]),
+                result=jsonable(
+                    {
+                        "skipped": result["skipped"],
+                        "warnings": result["warnings"],
+                        "generated_skus": result["generated_skus"],
+                        "products": len(result["plan"]),
+                    }
+                ),
+                created_by=user.id,
+            )
+            .returning(import_jobs)
+        ).first()
     if not dry_run:
         return respond(_run_commit(user, job.id, accept_failed=False), user, 201)
     return respond(_job_out(job), user, 201)
@@ -400,5 +569,111 @@ class CommitIn(BaseModel):
 
 
 @router.post("/imports/{job_id}/commit")
-def commit_import(job_id: UUID, body: CommitIn | None = None, user: CurrentUser = Depends(owner_only)):
-    return respond(_run_commit(user, job_id, accept_failed=bool(body and body.accept_failed_rows)), user)
+def commit_import(
+    job_id: UUID,
+    body: CommitIn | None = None,
+    user: CurrentUser = Depends(owner_only),
+    key: str | None = Depends(idempotency.optional_key),
+):
+    """Products imports keep their Phase 1a flow. Phase 1b imports need an Idempotency-Key (P3, guard 1)."""
+    accept = bool(body and body.accept_failed_rows)
+    with tx() as conn:
+        job_type = conn.execute(select(import_jobs.c.type).where(import_jobs.c.id == job_id)).scalar()
+    if job_type is None:
+        raise not_found("Import job")
+    if job_type == "shopify_products":
+        return respond(_run_commit(user, job_id, accept_failed=accept), user)
+    if not key:
+        raise validation("Idempotency-Key header is required for this request.", "Idempotency-Key")
+    return importing.commit(user, job_id, accept, key)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Phase 1b imports (spec 4.2, design note docs/phase-1b-increment-2-design.md)
+
+NewImportType = Literal["shopify_orders", "razorpay", "meta_ads", "daily_totals", "sales_history"]
+ImportType = Literal[tuple(IMPORT_TYPES)]
+ImportStatus = Literal[tuple(IMPORT_STATUSES)]
+LIST_HIDDEN = ("error_report", "result")  # large; read them on GET /imports/{id} and /errors
+
+
+@router.post("/imports", status_code=201)
+def upload_import(
+    import_type: NewImportType = Form(..., alias="type"),
+    file: UploadFile = File(...),
+    options: str = Form("{}"),
+    user: CurrentUser = Depends(owner_only),
+    key: str = Depends(idempotency.required_key),
+):
+    """Upload a file. Always a dry run (P11): nothing is saved until POST /imports/{id}/commit."""
+    try:
+        opts = json.loads(options or "{}")
+        if not isinstance(opts, dict):
+            raise ValueError
+    except ValueError:
+        raise validation("options must be a JSON object.", "options") from None
+    limit = get_settings().import_max_bytes
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise validation(f"The file is larger than {limit // (1024 * 1024)} MB.", "file")
+    payload = {"type": import_type, "sha256": hashlib.sha256(data).hexdigest(), "options": opts}
+    return idempotency.run(
+        user,
+        key,
+        "POST /imports",
+        payload,
+        lambda conn: importing.create_job(conn, user, import_type, data, file.filename or "", opts),
+    )
+
+
+@router.get("/imports")
+def list_imports(
+    import_type: ImportType | None = Query(None, alias="type"),
+    status: ImportStatus | None = None,
+    page: Page = Depends(),
+    user: CurrentUser = Depends(owner_only),
+):
+    """Every import, products imports included, newest first (P11)."""
+    q = select(*(c for c in import_jobs.c if c.name not in LIST_HIDDEN))
+    if import_type:
+        q = q.where(import_jobs.c.type == import_type)
+    if status:
+        q = q.where(import_jobs.c.status == status)
+    with tx() as conn:
+        items, nxt = paginate(conn, q, page, {"created_at": import_jobs.c.created_at}, "-created_at", import_jobs.c.id)
+    return respond({"items": rows(items), "next_cursor": nxt, **page.totals()}, user)
+
+
+@router.get("/imports/{job_id}/errors")
+def import_errors(
+    job_id: UUID,
+    limit: int = Query(50, ge=1, le=500),
+    cursor: str | None = Query(None),
+    user: CurrentUser = Depends(owner_only),
+):
+    """The row errors (row number, column, message), in row order, a page at a time."""
+    start = 0
+    if cursor is not None:
+        if not cursor.isdigit():
+            raise validation("Cursor is not valid.", "cursor")
+        start = int(cursor)
+    with tx() as conn:
+        report = conn.execute(select(import_jobs.c.error_report).where(import_jobs.c.id == job_id)).scalar()
+    if report is None:
+        raise not_found("Import job")
+    items = report[start : start + limit]
+    nxt = str(start + limit) if start + limit < len(report) else None
+    return respond({"items": items, "next_cursor": nxt, "total": len(report)}, user)
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/imports/{job_id}/cancel")
+def cancel_import(job_id: UUID, body: CancelIn, user: CurrentUser = Depends(owner_only)):
+    """Undo an import (P4): removes every row it saved, and records who, when, why and how many."""
+    reason = body.reason.strip()
+    if not reason:
+        raise validation("Give a reason for undoing the import.", "reason")
+    return respond(importing.cancel(user, job_id, reason), user)

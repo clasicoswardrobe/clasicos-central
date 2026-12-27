@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     login_max_failures: int = 5
     login_window_minutes: int = 15
     attachment_max_bytes: int = 10 * 1024 * 1024
+    import_max_bytes: int = 50 * 1024 * 1024  # Phase 1b imports; the Shopify products import keeps 20 MB (P8)
+    import_retention_years: int = 6  # stored import files may be deleted after this (decision 13, P6)
     db_pool_size: int = 20
     db_max_overflow: int = 40
 
