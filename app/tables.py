@@ -536,6 +536,7 @@ expense_categories = Table(
     Column("cost_kind", Text, nullable=False),
     Column("is_marketing", Boolean, nullable=False, server_default=text("false")),
     Column("active", Boolean, nullable=False, server_default=text("true")),
+    Column("system_code", Text, unique=True),  # a fixed tag the system looks up, e.g. gst_late_fee (0010)
     enum_check("type", ["expense", "income"]),
     enum_check("scope", ["channel", "store", "business"]),
     enum_check("cost_kind", ["direct", "shared"]),
@@ -828,3 +829,48 @@ POST_DDL = [
     FOR EACH ROW EXECUTE FUNCTION forbid_change();
     """,
 ]
+
+
+# GST filings (docs/gst-filings-design.md). Nothing is deleted: both tables refuse DELETE (0010).
+GST_DOCUMENT_KINDS = ["gstr1", "gstr3b", "challan", "other"]
+
+gst_filings = Table(
+    "gst_filings",
+    metadata,
+    *base_cols(),
+    Column("period", Date, nullable=False, unique=True),
+    Column("gstr1_filed_on", Date),
+    Column("gstr1_arn", Text),
+    Column("gstr3b_filed_on", Date),
+    Column("gstr3b_arn", Text),
+    Column("tax_paid_paise", BigInteger, nullable=False, server_default=text("0")),
+    Column("cgst_paise", BigInteger),
+    Column("sgst_paise", BigInteger),
+    Column("igst_paise", BigInteger),
+    Column("paid_on", Date),
+    Column("challan_number", Text),
+    Column("late_fee_paise", BigInteger, nullable=False, server_default=text("0")),
+    Column("late_fee_expense_id", UUID(as_uuid=True), ForeignKey("expenses.id")),
+    Column("notes", Text),
+    Column("idempotency_key", Text, unique=True),
+    CheckConstraint("EXTRACT(DAY FROM period) = 1", name="period_first_day"),
+    CheckConstraint(
+        "tax_paid_paise >= 0 AND late_fee_paise >= 0 AND coalesce(cgst_paise, 0) >= 0 "
+        "AND coalesce(sgst_paise, 0) >= 0 AND coalesce(igst_paise, 0) >= 0",
+        name="amounts_nonneg",
+    ),
+)
+
+gst_filing_documents = Table(
+    "gst_filing_documents",
+    metadata,
+    *base_cols(),
+    Column("filing_id", UUID(as_uuid=True), ForeignKey("gst_filings.id"), nullable=False, index=True),
+    Column("kind", Text, nullable=False),
+    Column("attachment_id", UUID(as_uuid=True), ForeignKey("attachments.id"), nullable=False),
+    Column("replaced_by_id", UUID(as_uuid=True), ForeignKey("gst_filing_documents.id")),
+    Column("replaced_reason", Text),
+    Column("replaced_at", TS),
+    enum_check("kind", GST_DOCUMENT_KINDS),
+    CheckConstraint("replaced_by_id IS NULL OR replaced_reason IS NOT NULL", name="replaced_reason"),
+)

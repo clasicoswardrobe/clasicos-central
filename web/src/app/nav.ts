@@ -2,6 +2,7 @@ import {
   Bell,
   Boxes,
   ClipboardList,
+  FileCheck,
   FileText,
   Home,
   Layers,
@@ -81,6 +82,7 @@ export const NAV: NavGroup[] = [
       { to: "/shopify-imports", label: "nav.shopify_imports", icon: Upload, owner: true },
       { to: "/held-items", label: "nav.held_items", icon: Hourglass, owner: true },
       { to: "/refund-reminders", label: "nav.refund_reminders", icon: RotateCcw, owner: true },
+      { to: "/gst-filings", label: "nav.gst_filings", icon: FileCheck, owner: true },
     ],
   },
   {
