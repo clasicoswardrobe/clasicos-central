@@ -65,6 +65,9 @@ const owner: RouteObject[] = [
   { path: "shopify-imports/:id", lazy: screen(() => import("../screens/ledger/ImportDetailScreen")) },
   { path: "held-items", lazy: screen(() => import("../screens/ledger/HeldItemsScreen")) },
   { path: "refund-reminders", lazy: screen(() => import("../screens/ledger/RefundRemindersScreen")) },
+  // GST filings (docs/gst-filings-design.md)
+  { path: "gst-filings", lazy: screen(() => import("../screens/gst/GstFilingsScreen")) },
+  { path: "gst-filings/:period", lazy: screen(() => import("../screens/gst/GstFilingScreen")) },
 ];
 
 export const routes: RouteObject[] = [

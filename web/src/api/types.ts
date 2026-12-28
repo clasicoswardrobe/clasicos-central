@@ -813,3 +813,62 @@ export interface ReturnPreview {
   qty: Qty;
   sale_taxable_paise: Paise;
 }
+
+// GST filings (docs/gst-filings-design.md)
+export type GstFilingStatus = "filed" | "partly_filed" | "not_filed" | "not_recorded";
+export type GstDocumentKind = "gstr1" | "gstr3b" | "challan" | "other";
+
+export interface GstFilingMonth {
+  period: string; // YYYY-MM
+  started: boolean;
+  status: GstFilingStatus;
+  id: string | null;
+  tax_paid_paise: number | null;
+  late_fee_paise: number | null;
+  documents_count: number;
+}
+
+export interface GstFilingYear {
+  fy: string;
+  months: GstFilingMonth[];
+}
+
+export interface GstFilingDocument {
+  id: string;
+  kind: GstDocumentKind;
+  attachment_id: string;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+  replaced_by_id: string | null;
+  replaced_reason: string | null;
+  replaced_at: string | null;
+}
+
+export interface GstFiling {
+  id: string;
+  period: string;
+  status: GstFilingStatus;
+  gstr1_filed_on: string | null;
+  gstr1_arn: string | null;
+  gstr3b_filed_on: string | null;
+  gstr3b_arn: string | null;
+  tax_paid_paise: number;
+  cgst_paise: number | null;
+  sgst_paise: number | null;
+  igst_paise: number | null;
+  paid_on: string | null;
+  challan_number: string | null;
+  late_fee_paise: number;
+  late_fee_expense_id: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  documents: GstFilingDocument[];
+}
+
+export interface GstFilingDetail {
+  period: string;
+  filing: GstFiling | null;
+}

@@ -141,6 +141,9 @@ SENSITIVE_KEY_RE = re.compile(
 # letters, digits or hyphens on either side (SKUs, UUIDs) are not matched.
 _DIGIT_RUN = re.compile(
     r"(?<![\w\-])(?:\d{12,19}|\d{4}(?:[ \-]\d{4}){2,3}(?:[ \-]\d{1,3})?|\d{4}[ \-]\d{6}[ \-]\d{5})(?![\w\-])")
+# Fields whose own format is a long digit run that is not a card: the GST challan's CPIN (14 digits), or its CIN
+# (the CPIN and a 4-letter bank code). Only an exact match is let through; anything else is still checked.
+FORMAT_EXEMPT = {"challan_number": re.compile(r"^\d{14}(?:[A-Z]{4})?$")}
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 _VERHOEFF_D = [
@@ -192,6 +195,9 @@ def find_sensitive(obj: Any, path: str = "") -> str | None:
             p = f"{path}.{k}" if path else str(k)
             if SENSITIVE_KEY_RE.search(str(k)):
                 return p
+            fmt = FORMAT_EXEMPT.get(str(k))
+            if fmt is not None and isinstance(v, str) and fmt.match(v.strip()):
+                continue
             hit = find_sensitive(v, p)
             if hit:
                 return hit
