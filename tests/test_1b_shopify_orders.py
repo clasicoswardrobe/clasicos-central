@@ -139,8 +139,11 @@ def test_held_items_are_matched_once_and_written(owner, kurtis):
     assert held["SHOPIFY/CLS2001/1"]["suggested"] == {
         "variant_id": kurtis["CLS0170-LAVENDER-L"],
         "sku": "CLS0170-LAVENDER-L",
+        "product_name": "Kantha cotton coord set",
     }
     assert held["SHOPIFY/CLS2004/1"]["suggested"] is None
+    # one match of the CLS2001 name writes CLS2001 and CLS2005; the shipping-free others are on their own
+    assert held["SHOPIFY/CLS2001/1"]["same_name_waiting"] == 2 and held["SHOPIFY/CLS2004/1"]["same_name_waiting"] == 1
 
     # Matching the name once writes every held row with that name (CLS2001 and CLS2005)
     r = _map(owner, held["SHOPIFY/CLS2001/1"]["id"], kurtis["CLS0170-LAVENDER-L"])
@@ -179,6 +182,10 @@ def test_one_match_releases_every_row_with_that_name(owner, kurtis):
     first, second = _held(owner)
     assert _map(owner, first["id"], kurtis["CLS0170-LAVENDER-L"]).status_code == 200
     assert sorted(_ledger()) == ["SHOPIFY/CLS2001/1", "SHOPIFY/CLS2006/1"]
+    done = _held(owner, status="released")
+    assert {d["matched"]["sku"] for d in done} == {"CLS0170-LAVENDER-L"} and all(d["suggested"] is None for d in done)
+    listed = owner.get("/sales-ledger", params={"channel": "shopify"}).json()["items"]
+    assert {i["product_name"] for i in listed} == {"Kantha cotton coord set"}
     r = _map(owner, second["id"], kurtis["CLS0170-LAVENDER-XXL"])
     assert r.status_code == 409 and r.json()["error"]["message"] == "This row is no longer held."
     # spaces and case do not matter to the saved name
@@ -478,3 +485,84 @@ def test_suggested_sku():
     assert so.suggested_sku(sx.LAVENDER_L) == "CLS0170-LAVENDER-L"
     assert so.suggested_sku(sx.BLUE_XXL) == "CLS0170-ROYAL-BLUE-XXL"
     assert so.suggested_sku(sx.NET_COTTA) is None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Screens batch 1: system changes (docs/phase-1b-screens-batch-1-design.md W-3, W-6, W-7)
+
+
+def _preview(owner, row_id, qty=1, resellable=True, day="2026-11-20"):
+    return owner.post(
+        f"/sales-ledger/{row_id}/returns/preview",
+        {"return_date": day, "qty": qty, "reason_code": "size_issue", "resellable": resellable},
+    )
+
+
+def test_return_preview_matches_what_is_saved_and_saves_nothing(owner, kurtis):
+    sale = _one_sale(owner, kurtis, qty=3)
+    with tx() as conn:
+        conn.execute(update(sales_ledger).where(sales_ledger.c.id == sale["id"]).values(cogs_paise=130000))
+    for qty, resellable in ((1, True), (2, False)):  # the second takes what is left, as saving does
+        p = _preview(owner, sale["id"], qty, resellable)
+        assert p.status_code == 200, p.text
+        p = p.json()
+        assert len(_ledger()) == 1 + (qty == 2)  # the preview saved nothing
+        saved = _return(owner, sale["id"], qty, resellable).json()
+        for k in ("qty", "sale_taxable_paise", "cogs_paise", "returns_cost_paise"):
+            assert p[k] == saved[k], k
+    assert (p["qty_sold"], p["qty_returned_before"]) == ("3.000", "1.000")
+    assert _preview(owner, sale["id"]).status_code == 422  # nothing left
+    r = owner.get(f"/sales-ledger/{sale['id']}").json()
+    assert [x["qty"] for x in r["returns"]] == ["-1.000", "-2.000"] and r["reverses"] is None
+    back = owner.get(f"/sales-ledger/{r['returns'][0]['id']}").json()
+    assert back["reverses"]["id"] == str(sale["id"]) and back["returns"] == []
+
+
+def test_shipping_held_item_is_checked_again_by_a_later_export(owner, kurtis):
+    item = [sx.item(sx.LAVENDER_L, sku="CLS0170-LAVENDER-L")]
+    first = _import(owner, sx.to_csv(sx.order("CLS2080", item, shipping="50.00")))
+    # still charged in the next export: still held, now under the new import, not counted as already imported
+    again = _import(owner, sx.to_csv(sx.order("CLS2080", item, shipping="50.00", created="2026-11-01 10:15:01 +0530")))
+    assert (again["rows_held"], again["rows_duplicate"]) == (1, 0)
+    (h,) = _held(owner)
+    assert h["reason"] == "shipping_charged" and h["import_job_id"] == again["id"]
+    # fixed in Shopify: the next export adds it to sales, and the held item is gone
+    fixed = _import(owner, sx.to_csv(sx.order("CLS2080", item)))
+    assert (fixed["rows_ok"], fixed["rows_held"], fixed["rows_duplicate"]) == (1, 0, 0)
+    assert _held(owner) == [] and _ledger()["SHOPIFY/CLS2080/1"]["import_job_id"] == uuid.UUID(fixed["id"])
+    # undoing the first import no longer touches it
+    assert owner.post(f"/imports/{first['id']}/cancel", {"reason": "old"}).status_code == 200
+    assert "SHOPIFY/CLS2080/1" in _ledger()
+
+
+def test_shipping_fixed_but_unmatched_goes_on_to_matching(owner, kurtis):
+    _import(owner, sx.to_csv(sx.order("CLS2081", [sx.item(sx.NET_COTTA, price="550.00")], shipping="50.00")))
+    _import(owner, sx.to_csv(sx.order("CLS2081", [sx.item(sx.NET_COTTA, price="550.00")])))
+    (h,) = _held(owner)
+    assert h["reason"] == "unmapped"
+
+
+def test_shopify_item_name_is_kept_on_sale_and_return_rows(owner, kurtis):
+    sale = _one_sale(owner, kurtis)  # matched straight away by SKU
+    assert sale["item_name"] == sx.LAVENDER_L
+    assert _return(owner, sale["id"]).json()["item_name"] == sx.LAVENDER_L
+    messy = "  Net Cotta Kurti with Yoke Heavy Embroidery -  White / M"
+    _import(owner, sx.to_csv(sx.order("CLS2082", [sx.item(messy)])))
+    (h,) = _held(owner)
+    _map(owner, h["id"], kurtis["NETCOTTA-WHITE-M"])
+    assert _ledger()["SHOPIFY/CLS2082/1"]["item_name"] == sx.NET_COTTA
+
+
+def test_import_list_says_who_imported(owner, kurtis):
+    _import(owner, sx.FIXTURE.read_bytes())
+    (job,) = owner.get("/imports", params={"type": "shopify_orders"}).json()["items"]
+    assert job["created_by_name"] and "error_report" not in job
+
+
+def test_ledger_row_links_its_invoice(owner, kurtis):
+    v = kurtis["CLS0170-LAVENDER-L"]
+    purchase(owner, [(v, 2, 40000)])
+    inv = invoice(owner, [(v, 1, None)])
+    (r,) = owner.get("/sales-ledger", params={"source": "invoice"}).json()["items"]
+    assert r["invoice_id"] == inv["id"] and r["product_name"] == "Kantha cotton coord set"
+    assert owner.get(f"/sales-ledger/{r['id']}").json()["invoice_id"] == inv["id"]

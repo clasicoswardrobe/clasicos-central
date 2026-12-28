@@ -8,6 +8,7 @@ import { useAuth } from "./auth";
 import { useClockWarning, useDeviceLocation, useOnline } from "./hooks";
 import { Page } from "./Page";
 import { BOTTOM, NAV, visible } from "./nav";
+import { useWorkCounts } from "./workCounts";
 import { reportPageView } from "./telemetry";
 import { setDeviceLocation } from "../lib/device";
 import s from "./layout.module.css";
@@ -115,6 +116,7 @@ export function Layout() {
   const stockLow = isOwner && open.some((a) => a.alert_type === "low_stock" || a.alert_type === "out_of_stock");
   useEffect(() => reportPageView(loc.pathname), [loc.pathname]);
   const bottom = visible(BOTTOM, isOwner);
+  const work = useWorkCounts();
   const showFab = loc.pathname === "/invoices"; // Home has its own New invoice button
   return (
     <div className={s.shell}>
@@ -141,6 +143,7 @@ export function Layout() {
                     <it.icon size={20} aria-hidden="true" />
                     <span className={s.grow}>{t(it.label)}</span>
                     {it.to === "/alerts" && <Badge count={count} label={t("alerts.badge", { count })} />}
+                    {work[it.to] ? <Badge count={work[it.to]!} label={t("nav.waiting", { count: work[it.to]! })} /> : null}
                     {it.to === "/stock" && stockLow && <span className={s.navTag}>{t("nav.stock_low")}</span>}
                   </NavLink>
                 ))}
@@ -199,6 +202,7 @@ export function PageSkeleton() {
 export function MoreScreen() {
   const { isOwner, signOut } = useAuth();
   const bottomPaths = new Set(BOTTOM.map((b) => b.to));
+  const work = useWorkCounts();
   return (
     <Page title={t("nav.more")}>
       {NAV.map((g, gi) => {
@@ -209,7 +213,8 @@ export function MoreScreen() {
             {g.label && <h2 className={s.moreLabel}>{t(g.label)}</h2>}
             <CardList>
               {items.map((it) => (
-                <CardListItem key={it.to} to={it.to} leading={<it.icon size={22} aria-hidden="true" />} title={t(it.label)} />
+                <CardListItem key={it.to} to={it.to} leading={<it.icon size={22} aria-hidden="true" />} title={t(it.label)}
+                  side={work[it.to] ? <Badge count={work[it.to]!} label={t("nav.waiting", { count: work[it.to]! })} /> : undefined} />
               ))}
             </CardList>
           </section>

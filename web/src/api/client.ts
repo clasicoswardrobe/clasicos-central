@@ -198,13 +198,17 @@ export async function sharePdf(path: string, filename: string): Promise<"shared"
   return "downloaded";
 }
 
-/** Upload with progress (fetch cannot report upload progress). Retries up to 3 times on failure. */
-export function upload<T>(path: string, form: FormData, onProgress: (pct: number) => void): Promise<T> {
+/**
+ * Upload with progress (fetch cannot report upload progress). Retries up to 3 times on failure; with an
+ * Idempotency-Key every retry sends the same key, so a retried upload is never saved twice.
+ */
+export function upload<T>(path: string, form: FormData, onProgress: (pct: number) => void, idempotencyKey?: string): Promise<T> {
   const attemptOnce = () =>
     new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", buildUrl(path));
       xhr.setRequestHeader("X-CSRF", "1");
+      if (idempotencyKey) xhr.setRequestHeader("Idempotency-Key", idempotencyKey);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
       xhr.onload = () => {
         noteFetchResult(true);

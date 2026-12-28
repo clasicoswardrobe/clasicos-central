@@ -57,6 +57,14 @@ const owner: RouteObject[] = [
   { path: "expenses", lazy: screen(() => import("../screens/expenses/ExpenseListScreen")) },
   { path: "expenses/new", lazy: screen(() => import("../screens/expenses/ExpenseFormScreen")) },
   { path: "expenses/:id", lazy: screen(() => import("../screens/expenses/ExpenseFormScreen")) },
+  // Phase 1b, screens batch 1
+  { path: "catalogue/gst-rates", lazy: screen(() => import("../screens/catalogue/GstRatesScreen")) },
+  { path: "sales-ledger", lazy: screen(() => import("../screens/ledger/SalesLedgerScreen")) },
+  { path: "sales-ledger/:id", lazy: screen(() => import("../screens/ledger/LedgerRowScreen")) },
+  { path: "shopify-imports", lazy: screen(() => import("../screens/ledger/ShopifyImportScreen")) },
+  { path: "shopify-imports/:id", lazy: screen(() => import("../screens/ledger/ImportDetailScreen")) },
+  { path: "held-items", lazy: screen(() => import("../screens/ledger/HeldItemsScreen")) },
+  { path: "refund-reminders", lazy: screen(() => import("../screens/ledger/RefundRemindersScreen")) },
 ];
 
 export const routes: RouteObject[] = [
