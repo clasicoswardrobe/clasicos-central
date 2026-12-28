@@ -711,6 +711,7 @@ sales_ledger = Table(
     Column("product_id", UUID(as_uuid=True), ForeignKey("products.id")),
     Column("category_id", UUID(as_uuid=True), ForeignKey("categories.id")),
     Column("sku_snapshot", Text),
+    Column("item_name", Text),  # the item's name as the channel wrote it (Shopify rows)
     Column("qty", QTY, nullable=False),
     Column("sale_taxable_paise", BigInteger, nullable=False),
     Column("cogs_paise", BigInteger, nullable=False, server_default=text("0")),

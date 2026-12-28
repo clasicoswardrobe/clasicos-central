@@ -49,6 +49,7 @@ from app.tables import (
     import_jobs,
     locations,
     products,
+    users,
     variants,
 )
 
@@ -635,7 +636,9 @@ def list_imports(
     user: CurrentUser = Depends(owner_only),
 ):
     """Every import, products imports included, newest first (P11)."""
-    q = select(*(c for c in import_jobs.c if c.name not in LIST_HIDDEN))
+    q = select(
+        *(c for c in import_jobs.c if c.name not in LIST_HIDDEN), users.c.full_name.label("created_by_name")
+    ).select_from(import_jobs.outerjoin(users, users.c.id == import_jobs.c.created_by))
     if import_type:
         q = q.where(import_jobs.c.type == import_type)
     if status:

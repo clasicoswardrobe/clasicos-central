@@ -29,9 +29,19 @@ from app.core.pagination import Page, paginate
 from app.core.serialize import respond, row, rows
 from app.db import tx
 from app.modules.finance.parsers import shopify_orders as so
-from app.tables import CHANNELS, CN_REASONS, LEDGER_SOURCES, sales_ledger
+from app.tables import CHANNELS, CN_REASONS, LEDGER_SOURCES, invoice_lines, products, sales_ledger
 
 router = APIRouter(tags=["sales ledger"])
+
+
+def _with_names():
+    """Ledger rows with the product's name and, for store sales, the invoice they came from (for the screens)."""
+    return select(sales_ledger, products.c.name.label("product_name"), invoice_lines.c.invoice_id).select_from(
+        sales_ledger.outerjoin(products, products.c.id == sales_ledger.c.product_id).outerjoin(
+            invoice_lines, invoice_lines.c.id == sales_ledger.c.invoice_line_id
+        )
+    )
+
 
 Channel = Literal[tuple(CHANNELS)]
 Source = Literal[tuple(LEDGER_SOURCES)]
@@ -51,7 +61,7 @@ def list_sales_ledger(
     user: CurrentUser = Depends(owner_only),
 ):
     """Ledger rows, newest sale date first. ``from`` and ``to`` filter the sale date (the shipping date for Shopify)."""
-    q = select(sales_ledger)
+    q = _with_names()
     for col, val in (
         (sales_ledger.c.channel, channel),
         (sales_ledger.c.source, source),
@@ -85,10 +95,16 @@ class ReturnIn(BaseModel):
     resellable: bool = Field(description="The piece can be sold again")
 
 
-def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict:
-    sale = conn.execute(select(sales_ledger).where(sales_ledger.c.id == row_id).with_for_update()).first()
+def _returnable(conn: Connection, row_id: UUID, lock: bool):
+    q = select(sales_ledger).where(sales_ledger.c.id == row_id)
+    sale = conn.execute(q.with_for_update() if lock else q).first()
     if sale is None:
         raise not_found("Sales ledger row")
+    return sale
+
+
+def _figures(conn: Connection, sale, body: ReturnIn) -> dict:
+    """What a return would be. Used by the preview and by the save, so the screen shows exactly what is saved."""
     if sale.source != "import" or sale.channel != "shopify" or not sale.source_ref.startswith(so.KEY_PREFIX):
         raise conflict("Returns are entered here only for imported Shopify sales. Store sales use credit notes.")
     if body.return_date < sale.sale_date:
@@ -114,12 +130,26 @@ def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict
     else:
         taxable = prorate(sale.sale_taxable_paise, qty, sale.qty)
         cost = prorate(sale.cogs_paise, qty, sale.qty)
+    return {
+        "n_before": n_before,
+        "qty_sold": Decimal(sale.qty),
+        "qty_returned_before": Decimal(qty_back),
+        "qty": -qty,
+        "sale_taxable_paise": -taxable,
+        "cogs_paise": -cost if body.resellable else 0,
+        "returns_cost_paise": 0 if body.resellable else cost,
+    }
+
+
+def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict:
+    sale = _returnable(conn, row_id, lock=True)
+    f = _figures(conn, sale, body)
     order_name = sale.source_ref.split("/")[1]
     r = conn.execute(
         insert(sales_ledger)
         .values(
             source="return",
-            source_ref=f"RETURN/{sale.source_ref}/{n_before + 1}",
+            source_ref=f"RETURN/{sale.source_ref}/{f['n_before'] + 1}",
             reverses_id=sale.id,
             channel=sale.channel,
             location_id=sale.location_id,
@@ -129,10 +159,11 @@ def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict
             product_id=sale.product_id,
             category_id=sale.category_id,
             sku_snapshot=sale.sku_snapshot,
-            qty=-qty,
-            sale_taxable_paise=-taxable,
-            cogs_paise=-cost if body.resellable else 0,
-            returns_cost_paise=0 if body.resellable else cost,
+            item_name=sale.item_name,
+            qty=f["qty"],
+            sale_taxable_paise=f["sale_taxable_paise"],
+            cogs_paise=f["cogs_paise"],
+            returns_cost_paise=f["returns_cost_paise"],
             cogs_basis=sale.cogs_basis,
             delivery_state_code=sale.delivery_state_code,
             delivery_city=sale.delivery_city,
@@ -150,7 +181,12 @@ def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict
         "sales_ledger.return_entered",
         "sales_ledger",
         r.id,
-        {"sale": sale.source_ref, "qty": str(qty), "taxable_paise": -taxable, "resellable": body.resellable},
+        {
+            "sale": sale.source_ref,
+            "qty": str(-f["qty"]),
+            "taxable_paise": f["sale_taxable_paise"],
+            "resellable": body.resellable,
+        },
     )
     return row(r)
 
@@ -170,3 +206,37 @@ def create_return(
         body.model_dump(mode="json"),
         lambda conn: _create_return(conn, user, row_id, body),
     )
+
+
+@router.post("/sales-ledger/{row_id}/returns/preview")
+def preview_return(row_id: UUID, body: ReturnIn, user: CurrentUser = Depends(owner_only)):
+    """What this return would be, worked out exactly as saving would, without saving anything (design note W-3)."""
+    with tx() as conn:
+        f = _figures(conn, _returnable(conn, row_id, lock=False), body)
+    del f["n_before"]
+    for k in ("qty", "qty_sold", "qty_returned_before"):  # three places, as a saved row shows them
+        f[k] = f[k].quantize(Decimal("0.001"))
+    return respond(f, user)
+
+
+@router.get("/sales-ledger/{row_id}")
+def get_sales_ledger_row(row_id: UUID, user: CurrentUser = Depends(owner_only)):
+    """One ledger row with the returns entered against it, and the row it reverses when it is a return."""
+    with tx() as conn:
+        r = conn.execute(_with_names().where(sales_ledger.c.id == row_id)).first()
+        if r is None:
+            raise not_found("Sales ledger row")
+        out = row(r)
+        out["returns"] = rows(
+            conn.execute(
+                _with_names()
+                .where(sales_ledger.c.reverses_id == row_id)
+                .order_by(sales_ledger.c.sale_date, sales_ledger.c.created_at)
+            )
+        )
+        out["reverses"] = (
+            row(conn.execute(_with_names().where(sales_ledger.c.id == r.reverses_id)).first())
+            if r.reverses_id
+            else None
+        )
+    return respond(out, user)

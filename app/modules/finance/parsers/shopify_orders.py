@@ -179,6 +179,7 @@ def ledger_values(line: dict, figures: dict, job_id, user_id) -> dict:
         "product_id": figures["product_id"],
         "category_id": figures["category_id"],
         "sku_snapshot": figures["sku"],
+        "item_name": " ".join(line["line_name"].split()) or None,  # as Shopify wrote it (W-7)
         "qty": line["qty"],
         "sale_taxable_paise": figures["taxable_paise"],
         "cogs_paise": 0,
@@ -353,7 +354,11 @@ def existing(conn: Connection, keys: list[str]) -> dict[str, UUID | None]:
     }
     for r in conn.execute(
         select(held_rows.c.row_key, held_rows.c.import_job_id).where(
-            held_rows.c.type == TYPE, held_rows.c.row_key.in_(keys)
+            held_rows.c.type == TYPE,
+            held_rows.c.row_key.in_(keys),
+            # An item held only for a shipping charge is checked again by every later export (design note W-6):
+            # once the order is fixed in Shopify, the new export's version replaces it (see write).
+            ~((held_rows.c.status == "held") & (held_rows.c.reason == "shipping_charged")),
         )
     ):
         found.setdefault(r.row_key, r.import_job_id)
@@ -362,6 +367,15 @@ def existing(conn: Connection, keys: list[str]) -> dict[str, UUID | None]:
 
 def write(conn: Connection, items: list[Record | Held], job) -> int:
     n = 0
+    # The new export's version of an item held for a shipping charge replaces the held one (W-6).
+    conn.execute(
+        delete(held_rows).where(
+            held_rows.c.type == TYPE,
+            held_rows.c.status == "held",
+            held_rows.c.reason == "shipping_charged",
+            held_rows.c.row_key.in_([r.key for r in items]),
+        )
+    )
     records = [r for r in items if isinstance(r, Record)]
     held = [r for r in items if isinstance(r, Held)]
     if records:

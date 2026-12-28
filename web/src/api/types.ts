@@ -692,3 +692,124 @@ export interface DailySummary {
   invoices_created: number;
   total_items_by_category: Record<string, Qty>;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase 1b, screens batch 1 (docs/phase-1b-screens-batch-1-design.md). Owner only.
+
+export interface GstRule {
+  id: UUID;
+  category_id: UUID | null;
+  category_code?: string | null;
+  hsn_prefix: string | null;
+  threshold_paise: Paise | null;
+  rate_below: string;
+  rate_above: string | null;
+  threshold_basis: "price_incl_gst" | "taxable_value" | null;
+  threshold_after_discount: boolean | null;
+  effective_from: ISODate;
+  notes: string | null;
+  used_by_invoice_lines: boolean;
+}
+
+export interface GstResolved {
+  variant_id: UUID;
+  hsn_code: string | null;
+  unit_price_paise: Paise;
+  gst_rate: string | null;
+  rule_id: UUID | null;
+  source: "hsn_rule" | "category_rule" | "product" | "none";
+  test_value_paise: Paise | null;
+}
+
+export type ImportStatus = "dry_run" | "running" | "completed" | "failed" | "cancelled";
+
+/** A Phase 1b import (Shopify orders). Lists leave out error_report and result. */
+export interface OrdersImport {
+  id: UUID;
+  type: string;
+  status: ImportStatus;
+  rows_total: number;
+  rows_ok: number;
+  rows_failed: number;
+  rows_skipped: number;
+  rows_duplicate: number;
+  rows_held: number;
+  period_start: ISODate | null;
+  period_end: ISODate | null;
+  summary: { skipped?: Record<string, number>; rows_refreshed?: number; removed?: Record<string, number> } | null;
+  cancel_reason: string | null;
+  cancelled_at: ISODateTime | null;
+  created_at: ISODateTime;
+  created_by_name?: string | null;
+}
+
+export interface ImportProblem {
+  row: number;
+  column?: string | null;
+  message: string;
+}
+
+export type HeldReason = "unmapped" | "unknown_sku" | "shipping_charged";
+
+export interface HeldProduct {
+  variant_id: UUID;
+  sku: string;
+  product_name: string | null;
+}
+
+export interface HeldRow {
+  id: UUID;
+  import_job_id: UUID;
+  row_key: string;
+  reason: HeldReason;
+  line_name: string | null;
+  sku: string | null;
+  business_date: ISODate | null;
+  status: "held" | "released";
+  released_at: ISODateTime | null;
+  data: { order_name?: string; qty?: Qty; price_paise?: Paise; after_paise?: Paise };
+  suggested: HeldProduct | null;
+  matched: HeldProduct | null;
+  same_name_waiting: number;
+  created_at: ISODateTime;
+}
+
+export type LedgerSource = "invoice" | "credit_note" | "import" | "return" | string;
+
+export interface LedgerRow {
+  id: UUID;
+  source: LedgerSource;
+  source_ref: string;
+  channel: string;
+  sale_date: ISODate;
+  order_date: ISODate | null;
+  variant_id: UUID | null;
+  product_id: UUID | null;
+  product_name: string | null;
+  sku_snapshot: string | null;
+  item_name: string | null;
+  qty: Qty;
+  sale_taxable_paise: Paise;
+  delivery_state_code: string | null;
+  delivery_city: string | null;
+  return_flag: boolean;
+  return_reason_code: CreditReason | null;
+  resellable: boolean | null;
+  import_job_id: UUID | null;
+  invoice_id: UUID | null;
+  reverses_id: UUID | null;
+  review_flags: string[];
+  created_at: ISODateTime;
+}
+
+export interface LedgerRowDetail extends LedgerRow {
+  returns: LedgerRow[];
+  reverses: LedgerRow | null;
+}
+
+export interface ReturnPreview {
+  qty_sold: Qty;
+  qty_returned_before: Qty;
+  qty: Qty;
+  sale_taxable_paise: Paise;
+}

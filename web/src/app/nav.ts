@@ -17,6 +17,11 @@ import {
   Users,
   Wallet,
   CalendarCheck,
+  BookOpen,
+  Hourglass,
+  Percent,
+  RotateCcw,
+  Upload,
   type LucideIcon,
 } from "lucide-react";
 import type { MessageKey } from "../i18n";
@@ -64,12 +69,19 @@ export const NAV: NavGroup[] = [
     items: [
       { to: "/catalogue", label: "nav.products", icon: Package },
       { to: "/settings/categories", label: "nav.categories", icon: Tags, owner: true },
+      { to: "/catalogue/gst-rates", label: "nav.gst_rates", icon: Percent, owner: true },
     ],
   },
   {
-    // Reports (profit, statements) arrive in Phase 1b and sit in this group.
+    // Phase 1b money screens (batch 1); profit and reports join them in batch 2.
     label: "nav.group_money",
-    items: [{ to: "/expenses", label: "nav.expenses", icon: Wallet, owner: true }],
+    items: [
+      { to: "/expenses", label: "nav.expenses", icon: Wallet, owner: true },
+      { to: "/sales-ledger", label: "nav.sales_ledger", icon: BookOpen, owner: true },
+      { to: "/shopify-imports", label: "nav.shopify_imports", icon: Upload, owner: true },
+      { to: "/held-items", label: "nav.held_items", icon: Hourglass, owner: true },
+      { to: "/refund-reminders", label: "nav.refund_reminders", icon: RotateCcw, owner: true },
+    ],
   },
   {
     label: "nav.group_settings",

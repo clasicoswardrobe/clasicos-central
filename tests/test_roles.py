@@ -78,6 +78,8 @@ OWNER_ONLY = {
     ("POST", "/held-rows/{held_id}/map"),
     ("GET", "/sales-ledger"),
     ("POST", "/sales-ledger/{row_id}/returns"),
+    ("POST", "/sales-ledger/{row_id}/returns/preview"),
+    ("GET", "/sales-ledger/{row_id}"),
     ("GET", "/exports/invoices"),
     ("GET", "/exports/credit-notes"),
     ("GET", "/admin/backups"),
