@@ -13,11 +13,15 @@ import s from "./layout.module.css";
  * Every screen's frame: a white header bar with the title, an optional subtitle and actions, and,
  * on the right, the owner's alert bell and the profile avatar. Status banners sit under it.
  */
-export function Page({ title, subtitle, actions, back, children, meta }: {
+export function Page({ title, subtitle, actions, back, onBack, children, meta, titleInBody }: {
   title: string;
+  /** The screen shows its own heading (h1) in the page body; the bar keeps the back arrow and actions. */
+  titleInBody?: boolean;
   subtitle?: ReactNode;
   actions?: ReactNode;
   back?: string;
+  /** Also runs when the back arrow is used, for a view that closes without leaving its address. */
+  onBack?: () => void;
   children: ReactNode;
   meta?: ReactNode;
 }) {
@@ -29,17 +33,17 @@ export function Page({ title, subtitle, actions, back, children, meta }: {
       <header className={s.topBar}>
         <div className={s.pageTitle}>
           {back && (
-            <Link to={back} aria-label={t("common.back")} className={s.back}>
+            <Link to={back} onClick={onBack} aria-label={t("common.back")} className={s.back}>
               <ArrowLeft size={22} aria-hidden="true" />
             </Link>
           )}
-          <div className={s.titles}>
+          {!titleInBody && <div className={s.titles}>
             <div className={s.titleRow}>
               <h1>{title}</h1>
               {meta}
             </div>
             {subtitle && <p className={s.subtitle}>{subtitle}</p>}
-          </div>
+          </div>}
         </div>
         {actions && <div className={s.pageActions}>{actions}</div>}
         <div className={s.topIcons}>

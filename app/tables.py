@@ -874,3 +874,17 @@ gst_filing_documents = Table(
     enum_check("kind", GST_DOCUMENT_KINDS),
     CheckConstraint("replaced_by_id IS NULL OR replaced_reason IS NOT NULL", name="replaced_reason"),
 )
+
+
+# Texts written once for every product page (docs/product-page-design.md, R-1): one row per text.
+SHOP_TEXT_KEYS = ["shipping", "returns", "disclaimer"]
+
+shop_settings = Table(
+    "shop_settings",
+    metadata,
+    Column("key", Text, primary_key=True),
+    Column("value", Text),
+    Column("updated_at", TS, nullable=False, server_default=text("now()")),
+    Column("updated_by", UUID(as_uuid=True), ForeignKey("users.id")),
+    enum_check("key", SHOP_TEXT_KEYS),
+)

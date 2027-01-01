@@ -67,6 +67,13 @@ export interface Category {
   version: number;
 }
 
+/** Settings → Product page texts (docs/product-page-design.md, R-1). */
+export interface ShopTexts {
+  shipping: string | null;
+  returns: string | null;
+  disclaimer: string | null;
+}
+
 export interface Product {
   id: UUID;
   category_id: UUID;

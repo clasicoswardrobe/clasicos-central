@@ -19,7 +19,6 @@ import re
 import zipfile
 from collections import OrderedDict
 from decimal import Decimal, InvalidOperation
-from html import unescape
 from typing import Literal
 from urllib.parse import urlparse
 from uuid import UUID
@@ -30,7 +29,7 @@ from sqlalchemy import Connection, func, insert, select, update
 
 from app.auth.deps import CurrentUser, owner_only
 from app.config import get_settings
-from app.core import idempotency
+from app.core import html, idempotency
 from app.core.audit import audit
 from app.core.errors import conflict, not_found, validation
 from app.core.pagination import Page, paginate
@@ -86,12 +85,6 @@ def _norm(name: str) -> str:
 
 def _sku_part(s: str) -> str:
     return re.sub(r"[^A-Z0-9]+", "-", s.upper()).strip("-")
-
-
-def _strip_html(s: str) -> str:
-    s = re.sub(r"<br\s*/?>|</p>|</li>", "\n", s or "", flags=re.I)
-    s = re.sub(r"<[^>]+>", "", s)
-    return re.sub(r"\n{3,}", "\n\n", unescape(s)).strip()
 
 
 def _price(s: str) -> int:
@@ -171,7 +164,7 @@ def analyse(conn: Connection, data: bytes, options: dict) -> dict:
             g = groups[handle] = {
                 "handle": handle,
                 "title": (row.get("Title") or "").strip(),
-                "description": _strip_html(row.get("Body (HTML)") or ""),
+                "description": html.clean(row.get("Body (HTML)") or "") or "",
                 "type": (row.get("Type") or "").strip(),
                 "option_names": [(row.get(f"Option{i} Name") or "").strip() for i in (1, 2, 3)],
                 "extra": {

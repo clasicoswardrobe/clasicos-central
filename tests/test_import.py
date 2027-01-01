@@ -53,7 +53,7 @@ def test_dry_run_reports_failed_rows_and_commit_creates_everything(owner):
     assert r.json()["result"]["products_created"] == 2 and r.json()["result"]["variants_created"] == 3
     prods = {p["name"]: p for p in owner.get("/products").json()["items"]}
     anark = owner.get(f"/products/{prods['Anarkali Blue']['id']}").json()
-    assert anark["description"] == "Soft cotton" and anark["hsn_code"] is None
+    assert anark["description"] == "<p>Soft <b>cotton</b></p>" and anark["hsn_code"] is None  # HTML kept (H-4)
     assert anark["images"] and anark["images"][0]["file_name"] == "anarkali-1.jpg"
     v = {x["sku"]: x for x in anark["variants"]}
     assert v["ANK-M-BLU"]["attributes"]["size"] == "M" and v["ANK-M-BLU"]["attributes"]["colour"] == "Blue"
@@ -65,6 +65,18 @@ def test_dry_run_reports_failed_rows_and_commit_creates_everything(owner):
     assert any("cost 0" in a["message"] for a in checks)
     # A committed job cannot be committed again
     assert owner.post(f"/imports/{job['id']}/commit", {"accept_failed_rows": True}).status_code == 409
+
+    # An imported product can be edited from the form, which sends back every value it was given: the Shopify
+    # details are kept as they were. A duplicate (a new product) does not take them.
+    stored = anark["attributes"]["shopify"]
+    body = {k: anark[k] for k in ("category_id", "name", "description", "hsn_code", "gst_rate", "attributes")}
+    r = owner.patch(f"/products/{anark['id']}", {**body, "name": "Anarkali Blue (edited)",
+                                                   "attributes": {**anark["attributes"], "shopify": {"forged": 1}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "Anarkali Blue (edited)" and r.json()["attributes"]["shopify"] == stored
+    r = owner.post("/products", {**body, "name": "Anarkali copy"})
+    assert r.status_code == 201, r.text
+    assert "shopify" not in r.json()["attributes"]
 
 
 def test_rerun_updates_nothing_and_reports_skipped(owner):

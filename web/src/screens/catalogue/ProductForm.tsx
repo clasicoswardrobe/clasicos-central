@@ -2,14 +2,18 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { Category, Product } from "../../api/types";
 import { fieldErrors, saveErrorMessage } from "../../app/states";
-import { AlertCard, Button, FormSection, NumberField, SelectField, TextArea, TextField } from "../../design/components";
+import { AlertCard, Button, FormSection, NumberField, SelectField, TextField } from "../../design/components";
 import { t } from "../../i18n";
+import { RichTextEditor } from "../../design/rich/RichTextEditor";
 import { AttributeFields } from "./AttributeFields";
 import s from "../screens.module.css";
 
+/** The fields this form shows, besides the category's own. */
+const SHOWN_FIELDS = ["category_id", "name", "description", "hsn_code", "gst_rate"];
+
 /** Category first; its fields then appear. HSN is needed before the product can be invoiced. */
-export function ProductForm({ categories, existing, initial, onSaved }: {
-  categories: Category[]; existing?: Product; onSaved: (p: Product) => void;
+export function ProductForm({ categories, existing, initial, onSaved, onCancel }: {
+  categories: Category[]; existing?: Product; onSaved: (p: Product) => void; onCancel?: () => void;
   /** Values to start a new product from (a duplicate); saving creates a new product. */
   initial?: Pick<Product, "category_id" | "name" | "description" | "hsn_code" | "gst_rate" | "attributes">;
 }) {
@@ -48,7 +52,7 @@ export function ProductForm({ categories, existing, initial, onSaved }: {
 
   return (
     <form className={s.stack} onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
-      {error !== null && <AlertCard tone="danger" role="alert"><p>{saveErrorMessage(error)}</p></AlertCard>}
+      {error !== null && <AlertCard tone="danger" role="alert"><p>{saveErrorMessage(error, [...SHOWN_FIELDS, ...(cat?.field_definitions ?? []).map((d) => `attributes.${d.key}`)])}</p></AlertCard>}
       <FormSection title={t("product.basics")}>
         <div className={s.formGrid}>
           <SelectField label={t("product.category")} required value={categoryId} placeholder={t("common.choose")}
@@ -62,7 +66,9 @@ export function ProductForm({ categories, existing, initial, onSaved }: {
             }}
             options={categories.map((c) => ({ value: c.id, label: c.name }))} error={fe.category_id} />
           <TextField label={t("product.name")} required value={name} onChange={(e) => setName(e.target.value)} error={fe.name} />
-          <TextArea className={s.full} label={t("product.description")} value={description} onChange={(e) => setDescription(e.target.value)} />
+          <div className={s.full}>
+            <RichTextEditor label={t("product.description")} value={description} onChange={setDescription} hint={t("product.description_hint")} error={fe.description} />
+          </div>
         </div>
       </FormSection>
       <FormSection title={t("product.tax")} description={t("product.tax_hint")}>
@@ -83,6 +89,7 @@ export function ProductForm({ categories, existing, initial, onSaved }: {
         <Button type="submit" loading={busy} disabled={!categoryId || !name.trim() || hsnBad}>
           {existing ? t("common.save") : t("product.create")}
         </Button>
+        {onCancel && <Button variant="secondary" onClick={onCancel} disabled={busy}>{t("common.cancel")}</Button>}
       </div>
     </form>
   );

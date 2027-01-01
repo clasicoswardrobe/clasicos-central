@@ -13,6 +13,8 @@ export interface Column<T> {
   align?: "left" | "right";
   /** Smallest breakpoint that shows this column (md shows fewer columns than lg). */
   from?: Exclude<Breakpoint, "xs" | "sm">;
+  /** Shown in the first column's cell after its link, such as a copy button (a button can't sit inside the link). */
+  after?: (row: T) => ReactNode;
 }
 
 interface Props<T> {
@@ -94,6 +96,7 @@ export function DataView<T>({ rows, rowKey, columns, card, href, label, hasMore,
                         ) : (
                           c.cell(r)
                         )}
+                        {c.after?.(r)}
                       </td>
                     ))}
                   </tr>

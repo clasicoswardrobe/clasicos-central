@@ -58,14 +58,22 @@ export function fieldErrors(error: unknown): Record<string, string> {
   return error instanceof ApiError && error.code === "validation_failed" ? error.fieldErrors : {};
 }
 
-/** A short line for a failed save, following 8.8. */
-export function saveErrorMessage(error: unknown): string {
+/**
+ * A short line for a failed save, following 8.8. Pass the fields the form shows: a problem with any other
+ * field is said in full, since nothing on screen would be highlighted.
+ */
+export function saveErrorMessage(error: unknown, shownFields?: string[]): string {
   if (!(error instanceof ApiError)) return t("errors.unknown");
   switch (error.code) {
     case "network":
       return t("errors.save_network");
     case "validation_failed":
-      return Object.keys(error.fieldErrors).length ? t("errors.fix_fields") : error.message;
+    {
+      const fields = Object.keys(error.fieldErrors);
+      const hidden = shownFields ? fields.find((f) => !shownFields.includes(f)) : undefined;
+      if (hidden) return error.fieldErrors[hidden] ?? error.message;
+      return fields.length ? t("errors.fix_fields") : error.message;
+    }
     case "rate_limited":
       return t("errors.rate_limited", { s: error.retryAfterS ?? 60 });
     case "server":

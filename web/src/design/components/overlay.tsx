@@ -12,15 +12,17 @@ interface DialogProps {
   description?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
+  /** A wider dialog, for a preview. */
+  wide?: boolean;
 }
 
 /** A centred dialog on tablets and desktops, a bottom sheet on phones. Focus is trapped and restored. */
-export function Dialog({ open, onOpenChange, title, description, children, actions }: DialogProps) {
+export function Dialog({ open, onOpenChange, title, description, children, actions, wide }: DialogProps) {
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
         <RD.Overlay className={s.overlay} />
-        <RD.Content className={s.dialog} aria-describedby={description ? undefined : undefined}>
+        <RD.Content className={s.dialog} data-wide={wide || undefined} aria-describedby={description ? undefined : undefined}>
           <RD.Title className={s.title}>{title}</RD.Title>
           {description ? <RD.Description className={s.description}>{description}</RD.Description> : <RD.Description className="visually-hidden">{title}</RD.Description>}
           {children}

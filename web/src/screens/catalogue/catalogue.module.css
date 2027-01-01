@@ -32,3 +32,157 @@
 .nowrap {
   white-space: nowrap;
 }
+
+/* The product page (docs/product-page-design.md) */
+.heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.headingText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.crumbs {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--type-14);
+  color: var(--colour-text-secondary);
+}
+.crumbs a {
+  color: inherit;
+  text-decoration: none;
+}
+.crumbs a:hover {
+  text-decoration: underline;
+}
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.titleRow h1 {
+  font-size: var(--type-22);
+  overflow-wrap: anywhere;
+  letter-spacing: -0.01em;
+}
+.layout {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: 1fr;
+  align-items: start;
+}
+.main,
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+/* R-7: on phones the specifications come straight after the variants */
+.specsWide {
+  display: none;
+}
+@media (min-width: 900px) {
+  .layout {
+    grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
+  }
+  .specsWide {
+    display: block;
+  }
+  .specsPhone {
+    display: none;
+  }
+}
+.cardTools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.optionTag {
+  display: inline-block;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--colour-border);
+  border-radius: var(--radius-1);
+  background: var(--colour-surface-sunken);
+  font-size: var(--type-14);
+  white-space: nowrap;
+}
+.copyButton {
+  margin-left: var(--space-1);
+  vertical-align: middle;
+}
+.stockCell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.specs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-3);
+  margin: 0;
+}
+.spec {
+  min-width: 0;
+}
+.spec dt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+.spec dd {
+  margin: 0 0 0 26px;
+  color: var(--colour-text-secondary);
+  overflow-wrap: anywhere;
+}
+.specIcon {
+  flex: none;
+  color: var(--colour-text-secondary);
+}
+.textBlock + .textBlock {
+  margin-top: var(--space-3);
+}
+.textBlock h3 {
+  font-size: var(--type-16);
+  font-weight: var(--weight-medium);
+  margin: 0 0 var(--space-1);
+}
+.textBlock p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--colour-text-secondary);
+}
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.preview h2 {
+  font-size: var(--type-22);
+}
+.previewPrice {
+  font-size: var(--type-18);
+  font-weight: var(--weight-medium);
+}
+.previewOption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.previewOption > span {
+  text-transform: capitalize;
+}
+.chips {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+}
