@@ -23,6 +23,7 @@ from app.db import tx
 from app.modules.finance.importing import CellError
 from app.modules.finance.ledger_api import _with_names
 from app.modules.finance.parsers import shopify_orders as so
+from app.modules.finance.sku_costs import Costs
 from app.tables import held_rows, products, sales_ledger, shopify_line_map, variants
 
 router = APIRouter(tags=["held rows"])
@@ -141,7 +142,7 @@ def map_held_row(held_id: UUID, body: MapIn, user: CurrentUser = Depends(owner_o
             )
             if so.name_key(r.line_name or "") == key
         ]
-        written = []
+        written, costs = [], Costs(conn)
         for r in waiting:
             try:
                 figures = so.priced(conn, r.data, v)
@@ -149,7 +150,7 @@ def map_held_row(held_id: UUID, body: MapIn, user: CurrentUser = Depends(owner_o
                 raise conflict(str(e)) from None
             new_id = conn.execute(
                 pg_insert(sales_ledger)
-                .values(so.ledger_values(r.data, figures, r.import_job_id, user.id))
+                .values(so.ledger_values(r.data, figures, r.import_job_id, user.id, costs))
                 .on_conflict_do_nothing(constraint="uq_sales_ledger_source_source_ref")
                 .returning(sales_ledger.c.id)
             ).scalar()
