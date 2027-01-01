@@ -165,6 +165,7 @@ def _create_return(conn: Connection, user, row_id: UUID, body: ReturnIn) -> dict
             cogs_paise=f["cogs_paise"],
             returns_cost_paise=f["returns_cost_paise"],
             cogs_basis=sale.cogs_basis,
+            cost_choice_id=sale.cost_choice_id,
             delivery_state_code=sale.delivery_state_code,
             delivery_city=sale.delivery_city,
             return_flag=True,

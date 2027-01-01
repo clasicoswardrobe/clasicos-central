@@ -51,7 +51,7 @@ def create_app() -> FastAPI:
         shop_settings,
         users,
     )
-    from app.modules.finance import held_rows, ledger_api
+    from app.modules.finance import held_rows, ledger_api, sku_costs
     from app.modules.sales import credit_notes, invoices
     from app.modules.stock import router as stock
 
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
         client_events.router,
         held_rows.router,
         ledger_api.router,
+        sku_costs.router,
     ):
         app.include_router(r, prefix=API)
 

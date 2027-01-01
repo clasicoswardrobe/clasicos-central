@@ -37,6 +37,7 @@ from app.core.validators import GST_STATE_CODES
 from app.modules import gst_rates
 from app.modules.finance import importing
 from app.modules.finance.importing import CellError, Held, Record, RowError, Skipped
+from app.modules.finance.sku_costs import Costs
 from app.tables import held_rows, products, sales_ledger, shopify_line_map, variants
 
 TYPE = "shopify_orders"
@@ -167,7 +168,9 @@ def priced(conn: Connection, line: dict, variant: dict) -> dict:
     }
 
 
-def ledger_values(line: dict, figures: dict, job_id, user_id) -> dict:
+def ledger_values(line: dict, figures: dict, job_id, user_id, costs: Costs) -> dict:
+    """A sale row, with its cost where the owner has chosen how to work it out (increment 4, C-13)."""
+    cost = costs.cost(figures["product_id"], figures["variant_id"], line["sale_date"], line["qty"])
     return {
         "source": "import",
         "source_ref": line["key"],
@@ -182,9 +185,8 @@ def ledger_values(line: dict, figures: dict, job_id, user_id) -> dict:
         "item_name": " ".join(line["line_name"].split()) or None,  # as Shopify wrote it (W-7)
         "qty": line["qty"],
         "sale_taxable_paise": figures["taxable_paise"],
-        "cogs_paise": 0,
         "returns_cost_paise": 0,
-        "cogs_basis": "unknown",  # increment 4 sets the cost per SKU
+        **cost.ledger_values(),
         "delivery_state_code": line["state_code"],
         "delivery_city": line["city"] or None,
         "import_job_id": job_id,
@@ -379,9 +381,10 @@ def write(conn: Connection, items: list[Record | Held], job) -> int:
     records = [r for r in items if isinstance(r, Record)]
     held = [r for r in items if isinstance(r, Held)]
     if records:
+        costs = Costs(conn)
         stmt = (
             insert(sales_ledger)
-            .values([ledger_values(r.data["line"], r.data["figures"], job.id, job.created_by) for r in records])
+            .values([ledger_values(r.data["line"], r.data["figures"], job.id, job.created_by, costs) for r in records])
             .on_conflict_do_nothing(constraint="uq_sales_ledger_source_source_ref")
             .returning(sales_ledger.c.id)
         )

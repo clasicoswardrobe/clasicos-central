@@ -729,6 +729,7 @@ sales_ledger = Table(
     # Phase 1b increment 3 (migration 0008)
     Column("order_date", Date),
     Column("reverses_id", UUID(as_uuid=True), ForeignKey("sales_ledger.id"), index=True),
+    Column("cost_choice_id", UUID(as_uuid=True), ForeignKey("sku_cost_choices.id")),  # increment 4 (migration 0013)
     UniqueConstraint("source", "source_ref", name="uq_sales_ledger_source_source_ref"),
     enum_check("source", LEDGER_SOURCES),
     enum_check("channel", CHANNELS),
@@ -738,6 +739,60 @@ sales_ledger = Table(
     Index("ix_sales_ledger_channel_sale_date", "channel", "sale_date"),
     Index("ix_sales_ledger_variant_id_sale_date", "variant_id", "sale_date"),
     Index("ix_sales_ledger_location_id_sale_date", "location_id", "sale_date"),
+)
+
+# Phase 1b increment 4 (migration 0013): how an imported sale's cost is worked out, per product or SKU, from a date.
+COST_METHODS = ["latest_batch", "average_batch", "entered", "follow_product"]
+
+sku_cost_choices = Table(
+    "sku_cost_choices",
+    metadata,
+    *base_cols(),
+    Column("product_id", UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True),
+    Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id")),  # NULL: the whole product
+    Column("start_date", Date, nullable=False),
+    Column("method", Text, nullable=False),
+    Column("unit_cost_paise", BigInteger),
+    Column("replaced_at", TS),
+    Column("replaced_by", UUID(as_uuid=True), ForeignKey("users.id")),
+    Column("replaced_reason", Text),
+    # the choice that took its place; NULL with replaced_at set: removed
+    Column("replacement_id", UUID(as_uuid=True), ForeignKey("sku_cost_choices.id")),
+    enum_check("method", COST_METHODS),
+    CheckConstraint("(method = 'entered') = (unit_cost_paise IS NOT NULL)", name="entered_has_cost"),
+    CheckConstraint("unit_cost_paise > 0", name="cost_pos"),
+    CheckConstraint("method <> 'follow_product' OR variant_id IS NOT NULL", name="follow_is_for_a_sku"),
+    CheckConstraint("(replaced_at IS NULL) = (replaced_reason IS NULL)", name="replaced_has_reason"),
+    CheckConstraint("replacement_id IS NULL OR replaced_at IS NOT NULL", name="replacement_is_replaced"),
+    Index(
+        "uq_sku_cost_choices_in_force",
+        "product_id",
+        "variant_id",
+        "start_date",
+        unique=True,
+        postgresql_where=text("replaced_at IS NULL"),
+        postgresql_nulls_not_distinct=True,
+    ),
+)
+
+# Each change of a saved cost. Append-only (trigger). No foreign key to the ledger row: the history outlives an undo.
+sku_cost_changes = Table(
+    "sku_cost_changes",
+    metadata,
+    *base_cols(),
+    Column("ledger_row_id", UUID(as_uuid=True), nullable=False, index=True),
+    Column("source_ref", Text, nullable=False),
+    Column("sale_date", Date, nullable=False),
+    Column("product_id", UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True),
+    Column("variant_id", UUID(as_uuid=True), ForeignKey("variants.id"), nullable=False),
+    Column("old_cogs_paise", BigInteger, nullable=False),
+    Column("old_returns_cost_paise", BigInteger, nullable=False),
+    Column("new_cogs_paise", BigInteger, nullable=False),
+    Column("new_returns_cost_paise", BigInteger, nullable=False),
+    Column("new_cogs_basis", Text, nullable=False),
+    Column("old_choice_id", UUID(as_uuid=True), ForeignKey("sku_cost_choices.id")),
+    Column("new_choice_id", UUID(as_uuid=True), ForeignKey("sku_cost_choices.id")),
+    Column("reason", Text, nullable=False),
 )
 
 # Phase 1b increment 3 (migration 0008): Shopify item name -> variant, set once by the owner (decision 38).
