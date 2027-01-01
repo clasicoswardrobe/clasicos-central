@@ -22,8 +22,10 @@ test("the owner pays an unpaid bill, exports bills and continues a draft", async
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Payment mode").selectOption({ label: "Bank transfer" });
   await dialog.getByRole("button", { name: "Mark as paid" }).click();
-  await expect(page.getByText("1 bill marked paid")).toBeVisible();
+  await expect(page.getByText("1 bill marked paid").first()).toBeVisible();
   await page.getByRole("radio", { name: /^All/ }).or(page.getByRole("button", { name: /^All$/ })).first().click();
+  // The demo bill can fall in last month, so look at the whole year
+  await page.getByLabel("Dates").selectOption({ label: "This financial year" });
   await expect(page.getByText("Paid · Bank transfer").first()).toBeVisible();
 
   // The demo draft opens in the form with its details

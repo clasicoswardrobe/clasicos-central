@@ -11,6 +11,7 @@ from sqlalchemy import BigInteger, Connection, Numeric, cast, literal_column, ex
 from sqlalchemy.exc import IntegrityError
 
 from app.auth.deps import CurrentUser, current_user, owner_only
+from app.core import html
 from app.core import validators as v
 from app.core.audit import audit
 from app.core.errors import conflict, not_found, validation
@@ -165,6 +166,15 @@ def patch_category(category_id: UUID, body: CategoryPatch, user: CurrentUser = D
 
 # ---------------------------------------------------------------- attributes
 
+# Details the Shopify import keeps on a product (handle, tags, SKU code...). The screens never show or edit them:
+# a save keeps what is stored, and a new product (a duplicate) does not take them.
+SYSTEM_ATTRIBUTES = {"shopify", "_shopify"}
+
+
+def _without_system(attrs: dict | None) -> dict:
+    return {k: val for k, val in (attrs or {}).items() if k not in SYSTEM_ATTRIBUTES}
+
+
 def validate_attributes(defs: list[dict], attrs: dict, partial: bool = False, lenient: bool = False) -> dict:
     """Check values against the category's field definitions. ``lenient`` keeps unknown
     keys and skips required checks (used by the Shopify import)."""
@@ -228,7 +238,7 @@ def validate_axes(axes: list[str], attrs: dict, lenient: bool = False) -> dict:
 class ProductIn(BaseModel):
     category_id: UUID
     name: str = Field(min_length=1, max_length=300)
-    description: str | None = None
+    description: str | None = Field(default=None, description="Formatted text (HTML); cleaned on save")
     hsn_code: str | None = None
     gst_rate: Decimal | None = None
     attributes: dict[str, Any] = {}
@@ -237,7 +247,7 @@ class ProductIn(BaseModel):
 class ProductPatch(BaseModel):
     category_id: UUID | None = None
     name: str | None = Field(default=None, min_length=1, max_length=300)
-    description: str | None = None
+    description: str | None = Field(default=None, description="Formatted text (HTML); cleaned on save")
     hsn_code: str | None = None
     gst_rate: Decimal | None = None
     attributes: dict[str, Any] | None = None
@@ -435,7 +445,8 @@ def bulk_update_products(body: ProductBulkIn, user: CurrentUser = Depends(owner_
 
 
 PRODUCT_EXPORT_HEADER = ["Product", "Style code", "Category", "Status", "Variants", "SKUs", "Options",
-                         "Lowest price (Rs)", "Highest price (Rs)", "HSN", "GST rate (%)", "Stock"]
+                         "Lowest price (Rs)", "Highest price (Rs)", "HSN", "GST rate (%)", "Stock",
+                         "Description (HTML)"]  # as saved: the formatted text's HTML code (H-6)
 
 
 @router.get("/exports/products")
@@ -455,7 +466,8 @@ def export_products(category: str | None = None, status: Literal["active", "arch
              " ".join(r["skus"]),
              "; ".join(f"{o['axis']}: {', '.join(o['values'])}" for o in r["options"]),
              rs(r["price_min_paise"]), rs(r["price_max_paise"]), r["hsn_code"] or "",
-             "" if r["gst_rate"] is None else f"{Decimal(r['gst_rate']):g}", str(r["stock_qty"])] for r in found]
+             "" if r["gst_rate"] is None else f"{Decimal(r['gst_rate']):g}", str(r["stock_qty"]),
+             r["description"] or ""] for r in found]
     return _csv(PRODUCT_EXPORT_HEADER, data, f"products-{today_ist().isoformat()}.csv")
 
 
@@ -463,9 +475,9 @@ def export_products(category: str | None = None, status: Literal["active", "arch
 def create_product(body: ProductIn, user: CurrentUser = Depends(owner_only)):
     with tx() as conn:
         cat = get_category(conn, body.category_id)
-        attrs = validate_attributes(cat["field_definitions"], body.attributes)
+        attrs = validate_attributes(cat["field_definitions"], _without_system(body.attributes))
         r = conn.execute(insert(products).values(
-            category_id=cat["id"], name=body.name, description=body.description,
+            category_id=cat["id"], name=body.name, description=html.clean(body.description),
             hsn_code=v.hsn(body.hsn_code) or cat["hsn_default"],
             gst_rate=v.gst_rate(body.gst_rate) if body.gst_rate is not None else cat["gst_rate_default"],
             attributes=attrs, created_by=user.id,
@@ -493,9 +505,12 @@ def patch_product(product_id: UUID, body: ProductPatch, user: CurrentUser = Depe
             cat_id = values["category_id"]
         cat = get_category(conn, cat_id)
         if "attributes" in values:
-            values["attributes"] = validate_attributes(cat["field_definitions"], values["attributes"] or {})
+            kept = {k: val for k, val in (p["attributes"] or {}).items() if k in SYSTEM_ATTRIBUTES}
+            values["attributes"] = {**validate_attributes(cat["field_definitions"], _without_system(values["attributes"])), **kept}
         if "hsn_code" in values:
             values["hsn_code"] = v.hsn(values["hsn_code"])
+        if "description" in values:
+            values["description"] = html.clean(values["description"])
         if "gst_rate" in values:
             values["gst_rate"] = v.gst_rate(values["gst_rate"])
         if values:

@@ -80,7 +80,7 @@ export default function ProductListScreen() {
   const tab: Tab = (["all", "active", "missing_hsn", "archived"] as const).includes(raw as Tab) ? (raw as Tab) : "active";
   const setTab = (v: Tab) => { setSelected(new Set()); setParams(v === "active" ? {} : { tab: v }, { replace: true }); };
   const [q, setQ] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(() => params.get("category") ?? "");
   const [hsn, setHsn] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState<null | "tax" | "archive" | "restore">(null);

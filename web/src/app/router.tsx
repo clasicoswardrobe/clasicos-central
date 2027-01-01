@@ -49,6 +49,7 @@ const owner: RouteObject[] = [
   { path: "settings/categories", lazy: screen(() => import("../screens/settings/CategoriesScreen")) },
   { path: "settings/locations", lazy: screen(() => import("../screens/settings/LocationsScreen")) },
   { path: "settings/users", lazy: screen(() => import("../screens/settings/UsersScreen")) },
+  { path: "settings/product-page", lazy: screen(() => import("../screens/settings/ShopTextsScreen")) },
   { path: "settings/expense-categories", lazy: screen(() => import("../screens/settings/ExpenseCategoriesScreen")) },
   { path: "settings/device", lazy: screen(() => import("../screens/settings/DeviceScreen")) },
   { path: "catalogue/import", lazy: screen(() => import("../screens/catalogue/ImportScreen")) },

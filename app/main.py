@@ -48,6 +48,7 @@ def create_app() -> FastAPI:
         locations,
         purchasing,
         reports,
+        shop_settings,
         users,
     )
     from app.modules.finance import held_rows, ledger_api
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
         reports.router,
         gst_rates.router,
         gst_filings.router,
+        shop_settings.router,
         home.router,
         client_events.router,
         held_rows.router,

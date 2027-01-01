@@ -493,6 +493,7 @@ def test_product_list_summary_bulk_and_export(owner, staff):
     lines = csv.text.strip().splitlines()
     assert lines[0].startswith("Product,Style code,Category") and len(lines) == 2
     assert f"{code}-BLUE-M" in lines[1] and "500.00" in lines[1] and "700.00" in lines[1]
+    assert lines[0].endswith(",Stock,Description (HTML)")
     assert staff.get("/exports/products").status_code == 403
 
     assert owner.post("/products/bulk", {"ids": [p["id"], bare["id"]], "status": "archived"}).status_code == 200

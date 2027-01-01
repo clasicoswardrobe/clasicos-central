@@ -1,0 +1,170 @@
+/* Formatted descriptions (docs/rich-descriptions-design.md): the same look in the editor and on the product page. */
+.content {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.content > :first-child {
+  margin-top: 0;
+}
+.content > :last-child {
+  margin-bottom: 0;
+}
+.content p,
+.content ul,
+.content ol,
+.content blockquote,
+.content table {
+  margin: 0 0 var(--space-2);
+}
+.content h1,
+.content h2,
+.content h3,
+.content h4,
+.content h5,
+.content h6 {
+  margin: var(--space-3) 0 var(--space-2);
+  line-height: 1.25;
+}
+.content h1 { font-size: var(--type-22); }
+.content h2 { font-size: var(--type-18); }
+.content h3 { font-size: var(--type-16); }
+.content h4,
+.content h5,
+.content h6 { font-size: var(--type-16); }
+.content ul,
+.content ol {
+  padding-left: 1.5em;
+}
+.content blockquote {
+  border-left: 3px solid var(--colour-border-strong);
+  padding-left: var(--space-3);
+  color: var(--colour-text-secondary);
+}
+.content hr {
+  border: 0;
+  border-top: 1px solid var(--colour-border-strong);
+  margin: var(--space-3) 0;
+}
+.content a {
+  text-decoration: underline;
+}
+.tableWrap,
+.content :global(.tableWrapper) {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.content table {
+  border-collapse: collapse;
+  min-width: 50%;
+}
+.content th,
+.content td {
+  border: 1px solid var(--colour-border-strong);
+  padding: var(--space-1) var(--space-2);
+  vertical-align: top;
+  text-align: left;
+}
+.content th {
+  background: var(--colour-surface-sunken);
+  font-weight: var(--weight-medium);
+}
+.content th p,
+.content td p {
+  margin: 0;
+}
+.content :global(.selectedCell) {
+  background: var(--colour-surface-sunken);
+}
+
+/* The editor */
+.editor {
+  border: 1px solid var(--colour-border-strong);
+  border-radius: var(--radius-2);
+  background: var(--colour-surface-raised);
+  overflow: hidden;
+}
+.editor:focus-within {
+  outline: 3px solid var(--colour-focus);
+  outline-offset: 1px;
+}
+.editor[data-invalid="true"] {
+  border-color: var(--colour-danger);
+  border-width: 2px;
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--colour-border-strong);
+  background: var(--colour-surface-sunken);
+}
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-1, 4px);
+  background: transparent;
+  color: var(--colour-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--type-14);
+}
+.tool:hover {
+  background: var(--colour-surface-raised);
+}
+.tool[aria-pressed="true"] {
+  background: var(--colour-surface-raised);
+  box-shadow: inset 0 0 0 1px var(--colour-border-strong);
+}
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.sep {
+  width: 1px;
+  margin: var(--space-1) 2px;
+  background: var(--colour-border-strong);
+}
+.colour {
+  position: relative;
+}
+.colour input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.area {
+  padding: var(--space-2) var(--space-3);
+  min-height: 160px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.area :global(.ProseMirror) {
+  outline: none;
+  min-height: 140px;
+}
+.code {
+  display: block;
+  width: 100%;
+  min-height: 200px;
+  border: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--type-14);
+  resize: vertical;
+  background: transparent;
+  outline: none;
+}
