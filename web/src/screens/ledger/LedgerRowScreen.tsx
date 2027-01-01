@@ -11,7 +11,7 @@ import { formatDate } from "../../lib/dates";
 import { formatPaise } from "../../lib/money";
 import { formatQty } from "../../lib/qty";
 import { stateName } from "../../lib/states";
-import { isShopifySale, productText, refNumber, sourceText } from "./labels";
+import { costMethodText, costText, isShopifySale, productText, refNumber, sourceText } from "./labels";
 import { Flags } from "./SalesLedgerScreen";
 import { ShopifyReturnDialog } from "./ShopifyReturnDialog";
 
@@ -31,12 +31,14 @@ export default function LedgerRowScreen() {
     <Link to={`/sales-ledger/${r.reverses.id}`}>{t("ledger.open_sale", { order: refNumber(r.reverses) })}</Link>
   ) : "—";
   const shopify = isShopifySale(r);
+  const returnCost = (x: LedgerRowDetail["returns"][number]) => (x.returns_cost_paise ? t("ledger.lost", { amount: formatPaise(x.returns_cost_paise) }) : costText(x));
   const returnCols: Column<LedgerRowDetail["returns"][number]>[] = [
     { key: "date", header: t("ledger.date"), cell: (x) => formatDate(x.sale_date) },
     { key: "qty", header: t("ledger.qty"), align: "right", cell: (x) => <span className="num">{formatQty(x.qty)}</span> },
     { key: "reason", header: t("return.reason"), cell: (x) => tEnum("credit_reason", x.return_reason_code) },
     { key: "resellable", header: t("return.resellable"), cell: (x) => (x.resellable ? t("common.yes") : t("common.no")) },
     { key: "amount", header: t("ledger.amount"), align: "right", cell: (x) => <span className="num">{formatPaise(x.sale_taxable_paise)}</span> },
+    { key: "cost", header: t("ledger.cost"), align: "right", cell: (x) => <span className="num">{returnCost(x)}</span> },
   ];
   return (
     <Page title={`${sourceText(r)} · ${refNumber(r)}`} back="/sales-ledger" subtitle={productText(r)}
@@ -50,6 +52,9 @@ export default function LedgerRowScreen() {
           ...(r.item_name ? [[t("ledger.shopify_name"), r.item_name] as [string, string]] : []),
           [t("ledger.qty"), formatQty(r.qty)],
           [t("ledger.amount"), formatPaise(r.sale_taxable_paise)],
+          [t("ledger.cost"), r.product_id && r.cogs_basis === "unknown" ? <>{costText(r)} · <Link to={`/product-costs/${r.product_id}`}>{t("costs.title")}</Link></> : costText(r)],
+          ...(r.returns_cost_paise ? [[t("ledger.cost_loss"), formatPaise(r.returns_cost_paise)] as [string, string]] : []),
+          ...(r.cogs_basis !== "unknown" ? [[t("ledger.cost_method"), costMethodText(r)] as [string, string]] : []),
           [t("ledger.delivered_to"), [r.delivery_city, r.delivery_state_code ? stateName(r.delivery_state_code) : null].filter(Boolean).join(", ") || "—"],
           ...(r.source === "return" ? [[t("return.reason"), tEnum("credit_reason", r.return_reason_code)] as [string, string],
             [t("return.resellable"), r.resellable ? t("common.yes") : t("common.no")] as [string, string]] : []),
@@ -63,7 +68,7 @@ export default function LedgerRowScreen() {
       {r.returns.length > 0 && (
         <Card title={t("ledger.returns")}>
           <DataView label={t("ledger.returns")} rows={r.returns} rowKey={(x) => x.id} columns={returnCols} href={(x) => `/sales-ledger/${x.id}`}
-            card={(x) => ({ title: formatDate(x.sale_date), meta: [t("ledger.qty_n", { qty: formatQty(x.qty) }), tEnum("credit_reason", x.return_reason_code)].join(" · "),
+            card={(x) => ({ title: formatDate(x.sale_date), meta: [t("ledger.qty_n", { qty: formatQty(x.qty) }), tEnum("credit_reason", x.return_reason_code), x.cogs_basis === "unknown" || x.returns_cost_paise ? returnCost(x) : t("ledger.cost_n", { cost: costText(x) })].join(" · "),
               side: <strong className="num">{formatPaise(x.sale_taxable_paise)}</strong> })} />
         </Card>
       )}

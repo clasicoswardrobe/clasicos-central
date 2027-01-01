@@ -797,6 +797,12 @@ export interface LedgerRow {
   item_name: string | null;
   qty: Qty;
   sale_taxable_paise: Paise;
+  /** Cost of the quantity; minus on a return that can be sold again. 0 when cogs_basis is "unknown" (no cost). */
+  cogs_paise: Paise;
+  /** On a damaged return: the cost booked as a loss. */
+  returns_cost_paise: Paise;
+  cogs_basis: "fifo_batch" | "sku_cost" | "unknown";
+  cost_method: CostMethod | null;
   delivery_state_code: string | null;
   delivery_city: string | null;
   return_flag: boolean;
@@ -812,6 +818,103 @@ export interface LedgerRow {
 export interface LedgerRowDetail extends LedgerRow {
   returns: LedgerRow[];
   reverses: LedgerRow | null;
+}
+
+// Product costs (docs/phase-1b-screens-product-costs-design.md)
+export type CostMethod = "latest_batch" | "average_batch" | "entered" | "follow_product";
+/** Why there is no cost. */
+export type CostMissing = "no_choice" | "no_stock" | "unclear_bill" | "average_off";
+
+export interface CostChoice {
+  id: UUID;
+  product_id: UUID;
+  variant_id: UUID | null;
+  start_date: ISODate;
+  method: CostMethod;
+  unit_cost_paise: Paise | null;
+  created_at: ISODateTime;
+  replaced_at: ISODateTime | null;
+  replaced_reason: string | null;
+  /** The choice that took its place; null when it was removed. */
+  replacement_id: UUID | null;
+}
+
+export interface ProductCostRow {
+  id: UUID;
+  name: string;
+  status: string;
+  sales_without_cost: number;
+  choice: CostChoice | null;
+}
+
+export interface ProductCostPage extends Page<ProductCostRow> {
+  average_cost_enabled: boolean;
+}
+
+export interface SkuCost {
+  variant_id: UUID;
+  sku: string;
+  status: string;
+  choice_id: UUID | null;
+  method: CostMethod | null;
+  own_choice: boolean;
+  unit_cost_paise: Paise | null;
+  missing: CostMissing | null;
+}
+
+export interface ProductCosts {
+  product_id: UUID;
+  name: string;
+  average_cost_enabled: boolean;
+  choices: CostChoice[];
+  replaced: CostChoice[];
+  skus: SkuCost[];
+}
+
+export interface CostedSale {
+  ledger_row_id: UUID;
+  source_ref: string;
+  sale_date: ISODate;
+  sku: string | null;
+  item_name: string | null;
+  qty: Qty;
+  cost_paise: Paise | null;
+}
+
+export interface FillPreview {
+  sales: number;
+  cost_paise: Paise;
+  still_without_cost: number;
+  still_without_cost_by_reason: Partial<Record<CostMissing, number>>;
+  items: CostedSale[];
+}
+
+export interface ChangePreview {
+  sales: number;
+  old_cost_paise: Paise;
+  new_cost_paise: Paise;
+  left_without_cost: number;
+  items: (CostedSale & { old_cost_paise: Paise; missing: CostMissing | null })[];
+}
+
+export interface CostChange {
+  id: UUID;
+  source_ref: string;
+  sale_date: ISODate;
+  variant_id: UUID | null;
+  old_cogs_paise: Paise;
+  old_returns_cost_paise: Paise;
+  new_cogs_paise: Paise;
+  new_returns_cost_paise: Paise;
+  new_cogs_basis: string;
+  reason: string;
+  created_at: ISODateTime;
+}
+
+/** One method for several products: those that get it, and those left alone because they have one. */
+export interface SeveralChoices {
+  product_ids: UUID[];
+  left_alone: { product_id: UUID; name: string }[];
 }
 
 export interface ReturnPreview {

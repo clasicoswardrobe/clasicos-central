@@ -118,6 +118,9 @@
   font-size: var(--type-14);
   white-space: nowrap;
 }
+.nowrap {
+  white-space: nowrap;
+}
 .totals {
   display: grid;
   grid-template-columns: 1fr auto;

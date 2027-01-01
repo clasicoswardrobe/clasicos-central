@@ -20,6 +20,7 @@ import {
   Wallet,
   CalendarCheck,
   BookOpen,
+  Calculator,
   Hourglass,
   Percent,
   RotateCcw,
@@ -80,6 +81,7 @@ export const NAV: NavGroup[] = [
     items: [
       { to: "/expenses", label: "nav.expenses", icon: Wallet, owner: true },
       { to: "/sales-ledger", label: "nav.sales_ledger", icon: BookOpen, owner: true },
+      { to: "/product-costs", label: "nav.product_costs", icon: Calculator, owner: true },
       { to: "/shopify-imports", label: "nav.shopify_imports", icon: Upload, owner: true },
       { to: "/held-items", label: "nav.held_items", icon: Hourglass, owner: true },
       { to: "/refund-reminders", label: "nav.refund_reminders", icon: RotateCcw, owner: true },

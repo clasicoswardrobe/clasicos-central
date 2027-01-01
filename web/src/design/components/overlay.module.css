@@ -23,8 +23,10 @@
   gap: var(--space-4);
   animation: pop var(--motion-base) ease-out;
 }
-.dialog[data-wide] {
-  width: min(880px, calc(100vw - 32px));
+@media (min-width: 600px) {
+  .dialog[data-wide] {
+    width: min(880px, calc(100vw - 32px));
+  }
 }
 .dialog:focus {
   outline: none;
