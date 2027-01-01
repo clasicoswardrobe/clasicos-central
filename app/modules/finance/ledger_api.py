@@ -29,17 +29,23 @@ from app.core.pagination import Page, paginate
 from app.core.serialize import respond, row, rows
 from app.db import tx
 from app.modules.finance.parsers import shopify_orders as so
-from app.tables import CHANNELS, CN_REASONS, LEDGER_SOURCES, invoice_lines, products, sales_ledger
+from app.tables import CHANNELS, CN_REASONS, LEDGER_SOURCES, invoice_lines, products, sales_ledger, sku_cost_choices
 
 router = APIRouter(tags=["sales ledger"])
 
 
 def _with_names():
-    """Ledger rows with the product's name and, for store sales, the invoice they came from (for the screens)."""
-    return select(sales_ledger, products.c.name.label("product_name"), invoice_lines.c.invoice_id).select_from(
-        sales_ledger.outerjoin(products, products.c.id == sales_ledger.c.product_id).outerjoin(
-            invoice_lines, invoice_lines.c.id == sales_ledger.c.invoice_line_id
-        )
+    """Ledger rows with the product's name, the cost method used and, for store sales, the invoice they came from
+    (for the screens)."""
+    return select(
+        sales_ledger,
+        products.c.name.label("product_name"),
+        invoice_lines.c.invoice_id,
+        sku_cost_choices.c.method.label("cost_method"),
+    ).select_from(
+        sales_ledger.outerjoin(products, products.c.id == sales_ledger.c.product_id)
+        .outerjoin(invoice_lines, invoice_lines.c.id == sales_ledger.c.invoice_line_id)
+        .outerjoin(sku_cost_choices, sku_cost_choices.c.id == sales_ledger.c.cost_choice_id)
     )
 
 
@@ -57,6 +63,7 @@ def list_sales_ledger(
     import_job_id: UUID | None = None,
     variant_id: UUID | None = None,
     review_flag: str | None = None,
+    without_cost: bool = Query(False, description="Only imported sales that have no cost"),
     page: Page = Depends(),
     user: CurrentUser = Depends(owner_only),
 ):
@@ -76,6 +83,8 @@ def list_sales_ledger(
         q = q.where(sales_ledger.c.sale_date <= to)
     if review_flag:
         q = q.where(sales_ledger.c.review_flags.any(review_flag))
+    if without_cost:  # sales only, as the cost screen counts them (docs/phase-1b-screens-product-costs-design.md)
+        q = q.where(sales_ledger.c.source == "import", sales_ledger.c.cogs_basis == "unknown")
     with tx() as conn:
         items, nxt = paginate(
             conn,

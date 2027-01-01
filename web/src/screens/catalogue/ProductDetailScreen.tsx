@@ -6,7 +6,7 @@ import {
 import { useState, useSyncExternalStore } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { api } from "../../api/client";
-import type { Category, Page as P, Product, ShopTexts, Variant } from "../../api/types";
+import type { Category, Page as P, Product, ProductCosts, ShopTexts, Variant } from "../../api/types";
 import { useAuth } from "../../app/auth";
 import { PageSkeleton } from "../../app/Layout";
 import { Page } from "../../app/Page";
@@ -32,6 +32,7 @@ import {
 import { t } from "../../i18n";
 import { formatPaise } from "../../lib/money";
 import { formatQty } from "../../lib/qty";
+import { methodFromText, productChoice } from "../costs/labels";
 import { ProductForm } from "./ProductForm";
 import { suggestSku } from "./AttributeFields";
 import { formatOptions, formatOptionValue } from "../../lib/options";
@@ -66,6 +67,7 @@ export default function ProductDetailScreen() {
   const prod = useItem<Product>(`/products/${id}`);
   const cats = useItem<P<Category>>("/categories");
   const texts = useItem<ShopTexts>("/shop-settings");
+  const costs = useItem<ProductCosts>(`/sku-costs/products/${id}`, undefined, { enabled: isOwner, staleTime: 0 });
   const [params] = useSearchParams();
   // "Edit" on the products list opens the details form straight away
   const [editing, setEditing] = useState(() => isOwner && params.get("edit") === "1");
@@ -143,6 +145,7 @@ export default function ProductDetailScreen() {
   ];
   const care = typeof p.attributes.care === "string" && p.attributes.care.trim() ? p.attributes.care : null;
   const shop = texts.data;
+  const costMethod = costs.data && productChoice(costs.data.choices);
 
   return (
     <Page title={p.name} back="/catalogue" titleInBody
@@ -162,6 +165,9 @@ export default function ProductDetailScreen() {
             <h1>{p.name}</h1>
             <StatusChip tone={p.status === "active" ? "success" : "neutral"}>{t(`enums.status.${p.status}`)}</StatusChip>
           </div>
+          {isOwner && costs.data && (
+            <p className={s.muted}><Link to={`/product-costs/${p.id}`}>{costMethod ? t("costs.line", { method: methodFromText(costMethod) }) : t("costs.line_none")}</Link></p>
+          )}
         </div>
         <Button variant="secondary" icon={<Eye size={18} aria-hidden="true" />} onClick={() => setPreviewing(true)}>{t("product.preview")}</Button>
       </div>

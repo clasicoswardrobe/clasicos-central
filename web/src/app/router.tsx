@@ -66,6 +66,9 @@ const owner: RouteObject[] = [
   { path: "shopify-imports/:id", lazy: screen(() => import("../screens/ledger/ImportDetailScreen")) },
   { path: "held-items", lazy: screen(() => import("../screens/ledger/HeldItemsScreen")) },
   { path: "refund-reminders", lazy: screen(() => import("../screens/ledger/RefundRemindersScreen")) },
+  // Product costs (docs/phase-1b-screens-product-costs-design.md)
+  { path: "product-costs", lazy: screen(() => import("../screens/costs/ProductCostsScreen")) },
+  { path: "product-costs/:id", lazy: screen(() => import("../screens/costs/ProductCostScreen")) },
   // GST filings (docs/gst-filings-design.md)
   { path: "gst-filings", lazy: screen(() => import("../screens/gst/GstFilingsScreen")) },
   { path: "gst-filings/:period", lazy: screen(() => import("../screens/gst/GstFilingScreen")) },

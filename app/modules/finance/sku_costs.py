@@ -31,7 +31,7 @@ from app.core.errors import conflict, not_found, validation
 from app.core.fy import IST, today_ist
 from app.core.money import extend, prorate, round_half_up
 from app.core.pagination import Page, paginate
-from app.core.serialize import respond, row, rows
+from app.core.serialize import jsonable, respond, row, rows
 from app.db import tx
 from app.tables import (
     batches,
@@ -179,7 +179,7 @@ class ReplaceIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
-def _check(body: ChoiceIn | ReplaceIn, for_sku: bool) -> None:
+def _check(body: "ChoiceIn | ReplaceIn | SeveralChoicesIn", for_sku: bool) -> None:
     if body.start_date > today_ist():
         raise validation("The start date is in the future.", "start_date")
     if body.method == "entered" and body.unit_cost_paise is None:
@@ -192,7 +192,9 @@ def _check(body: ChoiceIn | ReplaceIn, for_sku: bool) -> None:
         raise conflict("Weighted average cost is switched off until the CA accepts it (CA question 17).")
 
 
-def _insert_choice(conn: Connection, user, product_id, variant_id, body: ChoiceIn | ReplaceIn) -> dict:
+def _insert_choice(
+    conn: Connection, user, product_id, variant_id, body: "ChoiceIn | ReplaceIn | SeveralChoicesIn"
+) -> dict:
     try:
         with conn.begin_nested():
             r = conn.execute(
@@ -236,6 +238,79 @@ def create_choice(
     cost are filled separately, after a preview. Later imports use the choice on their own."""
     return idempotency.run(
         user, key, "POST /sku-costs", body.model_dump(mode="json"), lambda conn: _create_choice(conn, user, body)
+    )
+
+
+class SeveralIn(BaseModel):
+    product_ids: list[UUID] = Field(min_length=1, max_length=500)
+
+
+class SeveralChoicesIn(SeveralIn):
+    """One method for several products. A typed cost is set one product at a time (screen note P-2)."""
+
+    start_date: date
+    method: Literal["latest_batch", "average_batch"]
+    unit_cost_paise: None = None
+
+
+def _with_and_without_choice(conn: Connection, ids: list[UUID]) -> tuple[list, list]:
+    """The products to set, and those left alone because they have a choice of their own, whatever its start date
+    (screen note P-3 and 4.2). A choice for one SKU does not count."""
+    has_one = (
+        select(sku_cost_choices.c.id)
+        .where(
+            sku_cost_choices.c.product_id == products.c.id,
+            sku_cost_choices.c.variant_id.is_(None),
+            sku_cost_choices.c.replaced_at.is_(None),
+        )
+        .exists()
+    )
+    found = conn.execute(
+        select(products.c.id, products.c.name, has_one.label("has_one"))
+        .where(products.c.id.in_(ids))
+        .order_by(products.c.name, products.c.id)
+    ).fetchall()
+    if len(found) != len(set(ids)):
+        raise not_found("Product")
+    return [p for p in found if not p.has_one], [p for p in found if p.has_one]
+
+
+def _several(to_set: list, left: list) -> dict:
+    return {
+        "product_ids": [p.id for p in to_set],
+        "left_alone": [{"product_id": p.id, "name": p.name} for p in left],
+    }
+
+
+@router.post("/sku-costs/several/preview")
+def preview_several(body: SeveralIn, user: CurrentUser = Depends(owner_only)):
+    """Which of these products would get the method, and which already have one and are left alone. Saves nothing."""
+    with tx() as conn:
+        out = _several(*_with_and_without_choice(conn, body.product_ids))
+    return respond(out, user)
+
+
+def _create_several(conn: Connection, user, body: SeveralChoicesIn) -> dict:
+    _check(body, for_sku=False)
+    to_set, left = _with_and_without_choice(conn, body.product_ids)
+    for p in to_set:
+        out = _insert_choice(conn, user, p.id, None, body)
+        detail = {"product_id": str(p.id), "start_date": body.start_date.isoformat(), "method": body.method}
+        audit(conn, user.id, "sku_cost.chosen", "sku_cost_choices", out["id"], detail)
+    return jsonable(_several(to_set, left))
+
+
+@router.post("/sku-costs/several", status_code=201)
+def create_several(
+    body: SeveralChoicesIn, user: CurrentUser = Depends(owner_only), key: str = Depends(idempotency.required_key)
+):
+    """Set one method for several products at once. Products that already have a method are left alone."""
+    return idempotency.run(
+        user,
+        key,
+        "POST /sku-costs/several",
+        body.model_dump(mode="json"),
+        lambda conn: _create_several(conn, user, body),
     )
 
 
@@ -322,6 +397,7 @@ def remove_choice(
 
 class Scope(BaseModel):
     product_id: UUID | None = None
+    product_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=500, description="Several products")
     variant_id: UUID | None = None
     from_date: date | None = Field(default=None, description="Sale date from")
     to_date: date | None = Field(default=None, description="Sale date to")
@@ -372,6 +448,8 @@ def _sales(conn: Connection, scope: Scope, basis: str, lock: bool) -> list:
     for col, val in ((sales_ledger.c.product_id, scope.product_id), (sales_ledger.c.variant_id, scope.variant_id)):
         if val is not None:
             q = q.where(col == val)
+    if scope.product_ids:
+        q = q.where(sales_ledger.c.product_id.in_(scope.product_ids))
     if scope.from_date:
         q = q.where(sales_ledger.c.sale_date >= scope.from_date)
     if scope.to_date:

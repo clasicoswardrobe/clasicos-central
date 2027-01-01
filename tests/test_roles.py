@@ -84,6 +84,8 @@ OWNER_ONLY = {
     # Phase 1b, increment 4
     ("GET", "/sku-costs"),
     ("POST", "/sku-costs"),
+    ("POST", "/sku-costs/several"),
+    ("POST", "/sku-costs/several/preview"),
     ("POST", "/sku-costs/{choice_id}/replace"),
     ("POST", "/sku-costs/{choice_id}/remove"),
     ("POST", "/sku-costs/fill/preview"),

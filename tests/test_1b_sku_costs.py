@@ -514,3 +514,81 @@ def test_lists_show_the_choice_in_force_and_what_has_no_cost(owner, kurti):
         (XXL, "entered", True, 50000, None),
     ]
     assert [date.fromisoformat(c["start_date"]).month for c in one["choices"]].count(12) == 2
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# For the Product costs screen (docs/phase-1b-screens-product-costs-design.md, P-2, P-3, P-5, P-8)
+
+
+def test_one_method_for_several_products_leaves_those_with_a_method_alone(owner, kurti):
+    silk = product(owner, name="Silk set", variants=[{"price": 100, "sku": "SILK"}])
+    wool = product(owner, name="Wool set", variants=[{"price": 100, "sku": "WOOL"}])
+    _choose(owner, product_id=silk["id"], start_date="2026-12-01", method="entered", unit_cost_paise=45000)
+    _choose(owner, variant_id=kurti[XXL], start_date="2026-12-01", method="entered", unit_cost_paise=50000)
+    ids = {"product_ids": [wool["id"], silk["id"], kurti["id"]]}
+    left = [{"product_id": silk["id"], "name": "Silk set"}]
+    p = owner.post("/sku-costs/several/preview", ids).json()
+    # A SKU's own method does not count as the product's (4.2)
+    assert p == {"product_ids": [kurti["id"], wool["id"]], "left_alone": left}
+    assert owner.get(f"/sku-costs/products/{wool['id']}").json()["choices"] == []  # the preview saved nothing
+
+    body = {**ids, "start_date": "2026-04-01", "method": "latest_batch"}
+    a, b = (owner.post("/sku-costs/several", body, idem="one-click") for _ in range(2))
+    assert (a.status_code, b.status_code) == (201, 200) and a.json() == b.json() == p
+    got = {
+        i["name"]: (i["choice"]["method"], i["choice"]["start_date"]) for i in owner.get("/sku-costs").json()["items"]
+    }
+    assert got == {
+        "Coord set": ("latest_batch", "2026-04-01"),
+        "Silk set": ("entered", "2026-12-01"),
+        "Wool set": ("latest_batch", "2026-04-01"),
+    }
+    skus = owner.get(f"/sku-costs/products/{kurti['id']}").json()["skus"]
+    assert [(x["sku"], x["own_choice"]) for x in skus] == [(L, False), (XXL, True)]
+    with tx() as conn:
+        n = conn.execute(select(audit_events).where(audit_events.c.action == "sku_cost.chosen")).fetchall()
+    assert len(n) == 4
+
+
+def test_several_products_checks(owner, kurti, monkeypatch):
+    monkeypatch.setattr(get_settings(), "average_cost_enabled", False)
+    body = {"product_ids": [kurti["id"]], "start_date": "2026-04-01", "method": "latest_batch"}
+
+    def status(**over):
+        return owner.post("/sku-costs/several", {**body, **over}, idem=True).status_code
+
+    assert status(method="entered", unit_cost_paise=45000) == 422  # a typed cost is set one at a time (P-2)
+    assert status(method="average_batch") == 409  # off until the CA accepts it
+    assert status(start_date=(today_ist() + timedelta(days=1)).isoformat()) == 422
+    assert status(product_ids=[]) == 422
+    assert status(product_ids=[kurti["id"], str(uuid.uuid4())]) == 404
+    assert owner.get(f"/sku-costs/products/{kurti['id']}").json()["choices"] == []
+
+
+def test_fill_covers_only_the_products_asked_for(owner, kurti):
+    silk = product(owner, name="Silk set", variants=[{"price": 100, "sku": "SILK"}])
+    wool = product(owner, name="Wool set", variants=[{"price": 100, "sku": "WOOL"}])
+    _sell(owner, SALES[2], ("S1", "SILK", "2026-11-05", 1), ("W1", "WOOL", "2026-11-05", 1))
+    for p, cost in ((kurti, 45000), (silk, 30000), (wool, 20000)):
+        _choose(owner, product_id=p["id"], start_date="2026-04-01", method="entered", unit_cost_paise=cost)
+    p = _fill(owner, product_ids=[kurti["id"], silk["id"]])
+    assert (p["sales"], p["cost_paise"]) == (2, 75000)
+    assert [_cost(o) for o in ("CLS3", "S1", "W1")] == [45000, 30000, None]
+    assert owner.post("/sku-costs/fill/preview", {"product_ids": []}).status_code == 422  # never "everything"
+
+
+def test_the_ledger_shows_the_method_and_finds_sales_without_a_cost(owner, kurti):
+    _buy(owner, "2026-11-01", (kurti[L], 10, 46000))
+    invoice(owner, [(kurti[L], 1, None)], location="GODOWN")
+    _choose(owner, product_id=kurti["id"], start_date="2026-11-01", method="latest_batch")
+    _sell(owner, *SALES[1:3])  # CLS2 is before the method's start date
+    _return(owner, "CLS2", 1, True)
+    got = owner.get("/sales-ledger", params={"without_cost": True}).json()
+    assert [r["source_ref"] for r in got["items"]] == ["SHOPIFY/CLS2/1"]  # the sale, not its return
+    assert got["total_estimate"] == 1  # the number on the menu
+    assert owner.get("/sales-ledger").json()["total_estimate"] == 4
+    assert owner.get(f"/sales-ledger/{_row('CLS3').id}").json()["cost_method"] == "latest_batch"
+    sale = owner.get(f"/sales-ledger/{_row('CLS2').id}").json()
+    assert (sale["cost_method"], sale["returns"][0]["cogs_basis"]) == (None, "unknown")
+    store = owner.get("/sales-ledger", params={"channel": "store"}).json()["items"][0]
+    assert (store["cost_method"], store["cogs_basis"], store["cogs_paise"]) == (None, "fifo_batch", 46000)

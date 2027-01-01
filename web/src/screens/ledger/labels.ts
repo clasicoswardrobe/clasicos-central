@@ -41,6 +41,16 @@ export function productText(r: Pick<LedgerRow, "product_name" | "sku_snapshot" |
   return [r.product_name ?? r.item_name, r.sku_snapshot].filter(Boolean).join(" · ") || "—";
 }
 
+/** The cost of a row, a minus on a return that can be sold again, or "Without cost" (product costs note, P-8). */
+export function costText(r: Pick<LedgerRow, "cogs_basis" | "cogs_paise">): string {
+  return r.cogs_basis === "unknown" ? t("costs.without_cost") : formatPaise(r.cogs_paise);
+}
+
+/** How the cost was worked out: "Latest batch", or "Store batches" for store sales. */
+export function costMethodText(r: Pick<LedgerRow, "cogs_basis" | "cost_method">): string {
+  return r.cogs_basis === "fifo_batch" ? t("ledger.cost_store") : tEnum("cost_method", r.cost_method);
+}
+
 /** A Shopify sale a return can be entered against (D-6). */
 export function isShopifySale(r: Pick<LedgerRow, "source" | "channel">): boolean {
   return r.source === "import" && r.channel === "shopify";
